@@ -1,4 +1,4 @@
-# CoverStudio
+# 老陈封面（laochen-cover）
 
 本地 macOS 封面创作工作台：输入一句视频主题，自动拆出主副标题，先生成 4:3 横版封面，再以它为参考图无损延展成 3:4 竖版，得到成套、风格一致的视频封面。
 
@@ -26,15 +26,15 @@
 # 直接运行（release）
 swift run -c release
 
-# 或打包成 .app
+# 或打包成 .app（对外显示为「老陈封面」）
 ./build_app.sh
-open dist/CoverStudio.app
+open dist/laochen-cover.app
 ```
 
-`build_app.sh` 会执行 release 构建、生成 `dist/CoverStudio.app` 的 `Info.plist`，并用 ad-hoc 签名（`codesign --sign -`）签好整个 bundle。它没有做公证；拷贝到其他 Mac 后如果被 Gatekeeper 拦截，右键选择「打开」，或执行：
+`build_app.sh` 会执行 release 构建、生成 `dist/laochen-cover.app` 的 `Info.plist` 与本地化显示名（`老陈封面`），并用 ad-hoc 签名（`codesign --sign -`）签好整个 bundle。它没有做公证；拷贝到其他 Mac 后如果被 Gatekeeper 拦截，右键选择「打开」，或执行：
 
 ```bash
-xattr -dr com.apple.quarantine dist/CoverStudio.app
+xattr -dr com.apple.quarantine dist/laochen-cover.app
 ```
 
 ## 首次配置
@@ -91,10 +91,10 @@ xattr -dr com.apple.quarantine dist/CoverStudio.app
 
 ## 数据目录
 
-所有数据保存在 `~/Library/Application Support/CoverStudio/`：
+所有数据默认保存在 `~/Library/Application Support/laochen-cover/`（若本机已存在旧版 `CoverStudio/` 目录会自动兼容沿用）：
 
 ```
-CoverStudio/
+laochen-cover/
 ├── config.json            # 文本/生图接口配置、默认导出目录、流程开关
 ├── image_presets.json     # 人物底图预设索引
 ├── prompt_presets.json    # 提示词预设
@@ -109,7 +109,7 @@ API Key 以明文存于 `config.json`。这是本地单人工具的取舍；在�
 
 ```
 .
-├── Package.swift                     # SwiftPM 清单（macOS 14+，可执行目标 CoverStudio）
+├── Package.swift                     # SwiftPM 清单（macOS 14+，可执行产物 laochen-cover）
 ├── build_app.sh                      # release 构建 + .app 打包 + ad-hoc 签名
 ├── PRODUCT.md                        # 产品定位、目标用户与能力边界
 ├── DESIGN.md                         # 暗色影院风格设计系统（色板、字体、组件、布局）

@@ -25,8 +25,15 @@ final class StorageService: Sendable {
     private let historyIndexURL: URL
 
     private init() {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        self.baseDirectory = appSupport.appendingPathComponent("CoverStudio", isDirectory: true)
+        let fm = FileManager.default
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let preferredDirectory = appSupport.appendingPathComponent("laochen-cover", isDirectory: true)
+        let legacyDirectory = appSupport.appendingPathComponent("CoverStudio", isDirectory: true)
+        if !fm.fileExists(atPath: preferredDirectory.path), fm.fileExists(atPath: legacyDirectory.path) {
+            self.baseDirectory = legacyDirectory
+        } else {
+            self.baseDirectory = preferredDirectory
+        }
         self.referenceImagesDirectory = baseDirectory.appendingPathComponent("ReferenceImages", isDirectory: true)
         self.historyDirectory = baseDirectory.appendingPathComponent("History", isDirectory: true)
         self.settingsURL = baseDirectory.appendingPathComponent("config.json")

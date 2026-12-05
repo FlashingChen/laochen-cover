@@ -2,8 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_NAME="chen-cover"
-EXEC_NAME="CoverStudio"
+APP_NAME="laochen-cover"
+EXEC_NAME="laochen-cover"
+DISPLAY_NAME="老陈封面"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -11,7 +12,7 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 cd "$ROOT_DIR"
-echo "Building $APP_NAME (release)..."
+echo "Building $DISPLAY_NAME ($APP_NAME, release)..."
 swift build -c release
 
 BIN_PATH="$(swift build -c release --show-bin-path)/$EXEC_NAME"
@@ -30,6 +31,14 @@ if [[ -f "$ROOT_DIR/Assets/AppIcon.icns" ]]; then
   cp "$ROOT_DIR/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
+for locale in zh-Hans zh_CN en; do
+  mkdir -p "$RESOURCES_DIR/$locale.lproj"
+  cat > "$RESOURCES_DIR/$locale.lproj/InfoPlist.strings" << EOF
+"CFBundleDisplayName" = "$DISPLAY_NAME";
+"CFBundleName" = "$DISPLAY_NAME";
+EOF
+done
+
 cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -37,16 +46,24 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>zh_CN</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>zh-Hans</string>
+    <string>zh_CN</string>
+    <string>en</string>
+  </array>
   <key>CFBundleExecutable</key>
-  <string>CoverStudio</string>
+  <string>laochen-cover</string>
   <key>CFBundleIdentifier</key>
-  <string>com.local.CoverStudio</string>
+  <string>com.laochen.cover</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>chen-cover</string>
+  <string>laochen-cover</string>
   <key>CFBundleDisplayName</key>
-  <string>chen-cover</string>
+  <string>laochen-cover</string>
+  <key>LSHasLocalizedDisplayName</key>
+  <true/>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundlePackageType</key>
@@ -67,4 +84,4 @@ EOF
 
 codesign --force --deep --sign - "$APP_BUNDLE"
 
-echo "Built app bundle at: $APP_BUNDLE"
+echo "Built app bundle at: $APP_BUNDLE (Display Name: $DISPLAY_NAME)"

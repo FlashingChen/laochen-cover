@@ -198,9 +198,9 @@ struct MainWindowView: View {
                 RoundedRectangle(cornerRadius: TheaterTheme.microRadius)
                     .fill(TheaterTheme.accent)
                     .frame(width: 10, height: 10)
-                Text("CHEN-COVER")
-                    .font(.system(size: 15, weight: .heavy))
-                    .tracking(1.4)
+                Text("老陈封面")
+                    .font(.system(size: 15, weight: .bold))
+                    .tracking(0.6)
                     .foregroundStyle(TheaterTheme.textPrimary)
             }
             .padding(.leading, 84)

@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "CoverStudio",
+    name: "laochen-cover",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "CoverStudio", targets: ["CoverStudio"])
+        .executable(name: "laochen-cover", targets: ["CoverStudio"])
     ],
     targets: [
         .executableTarget(

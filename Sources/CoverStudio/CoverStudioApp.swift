@@ -16,7 +16,7 @@ struct CoverStudioApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("chen-cover") {
+        WindowGroup("老陈封面") {
             MainWindowView(viewModel: viewModel)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 760)

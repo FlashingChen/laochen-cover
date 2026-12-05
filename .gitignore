@@ -1,0 +1,12 @@
+# SwiftPM / Xcode build artifacts
+.build/
+.swiftpm/
+DerivedData/
+dist/
+*.xcuserstate
+
+# macOS
+.DS_Store
+
+# Local design-tool scratch state
+.impeccable/

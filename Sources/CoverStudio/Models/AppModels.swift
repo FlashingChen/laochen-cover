@@ -1,0 +1,136 @@
+import Foundation
+
+struct TextLLMConfig: Codable, Equatable, Sendable {
+    var baseURL: String = "https://api.openai.com/v1"
+    var apiKey: String = ""
+    var model: String = "gpt-4o-mini"
+    var temperature: Double = 0.7
+
+    var isConfigured: Bool {
+        !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+struct ImageGenConfig: Codable, Equatable, Sendable {
+    var baseURL: String = "https://ark.cn-beijing.volces.com/api/v3"
+    var apiKey: String = ""
+    var model: String = "doubao-seedream-5-5-261028"
+    var size4x3: String = "1152x864"
+    var size3x4: String = "864x1152"
+    var disableWatermark: Bool = true
+    var timeoutSeconds: Double = 180
+
+    var isConfigured: Bool {
+        !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+struct AppSettings: Codable, Equatable, Sendable {
+    var textLLM: TextLLMConfig = TextLLMConfig()
+    var imageGen: ImageGenConfig = ImageGenConfig()
+    var defaultExportPath: String = ""
+    var autoChain3x4Default: Bool = false
+    var enableTitleSplitting: Bool = true
+}
+
+struct ReferenceImagePreset: Codable, Identifiable, Equatable, Sendable {
+    var id: UUID = UUID()
+    var name: String
+    var filename: String
+    var isDefault: Bool = false
+    var createdAt: Date = Date()
+}
+
+struct PromptPreset: Codable, Identifiable, Equatable, Sendable {
+    var id: UUID = UUID()
+    var name: String
+    var isDefault: Bool = false
+    var titleSplitSystemPrompt: String
+    var prompt4x3Template: String
+    var prompt3x4Template: String
+    var createdAt: Date = Date()
+
+    static let defaultTitleSplitPrompt = """
+你是爆款短视频/科技博主封面文案策划专家。
+用户会给你一个【视频主题】，请你提炼出适合放在封面上的「主标题」和「副标题」。
+
+要求：
+1. 主标题（main_title）：极其抓人眼球、冲击力强、适合用巨大3D立体字排版，控制在 4~12 个字以内（可适当用换行或空格区分视觉重心，但不要加多余标点）。
+2. 副标题（sub_title）：承接主标题、点明看点或具体工具/场景，控制在 6~16 个字以内。
+3. 严禁出现文字重复！主标题和副标题之间不要重复同一个关键词或前后啰嗦（例如不要既在主标题结尾写“抖音CLI”，又在副标题开头写“抖音CLI”）。
+4. 只返回严格的 JSON 对象，不要包含 Markdown 代码块或任何多余解释，格式如下：
+{"main_title": "...", "sub_title": "..."}
+"""
+
+    static let default4x3Template = """
+视频主题：{{topic}}
+主标题文字：{{main_title}}
+副标题文字：{{sub_title}}
+
+请你帮我制作一个4:3满画幅封面，画面内容铺满整个画幅的四个角落，人物使用14mm超广角镜头近距离拍摄，呈现出强烈的近大远小透视张力，人物摆出自然有表现力的姿势凸显视频主题。采用主标题+副标题的格式，必须足够吸引人，标题文字严格使用上面给出的“{{main_title}}”作为主标题、“{{sub_title}}”作为副标题，不得自行编造或重复文字；标题的文字需要足够巨大，立体感十足，像是真的字一样；不得添加过多的虚拟元素，减少AI味；不得添加你虚构的内容，如电脑实际页面等。配色风格请用橙白色、蓝白色。封面背景为深色系真实室内环境，画面四角完整自然、具有强对比轮廓光，巨大关键词+强纵深空间感。
+比例：4:3。人物请使用我提供的参考图中的人物。
+"""
+
+    static let default3x4Template = """
+基于参考图重新构图并延展制作 3:4 竖版满画幅封面，画面内容完整铺满画幅边缘与四个角落。严禁对参考图中的人物、手部和文字做任何横向或纵向的强制压缩、拉伸变形，严禁裁剪或丢失参考图中的任何元素。完整保留参考图中的人物形象、服装、手势动作和强对比轮廓光，完整保留所有巨大的3D立体文字及其橙白、蓝白配色和真实质感（文字清晰完整、无遮挡、无裁边），保持深色高对比真实室内背景与超广角强纵深空间感。通过上下自然延展深色室内背景与人物构图，使人物与全部标题文字在 3:4 竖版画面中完整呈现、比例正常、无水印。
+"""
+
+    static func makeBuiltInDefault() -> PromptPreset {
+        PromptPreset(
+            name: "暗黑超广角立体字（默认）",
+            isDefault: true,
+            titleSplitSystemPrompt: defaultTitleSplitPrompt,
+            prompt4x3Template: default4x3Template,
+            prompt3x4Template: default3x4Template
+        )
+    }
+}
+
+enum GenerationPhase: String, Codable, Sendable {
+    case idle
+    case splittingTitle
+    case generating4x3
+    case generating3x4
+    case completed
+    case failed
+
+    var displayText: String {
+        switch self {
+        case .idle: return "就绪"
+        case .splittingTitle: return "1/3 正在调用文本大模型拆分主副标题..."
+        case .generating4x3: return "2/3 正在生成 4:3 横版封面..."
+        case .generating3x4: return "3/3 正在基于 4:3 延展生成 3:4 竖版封面..."
+        case .completed: return "生成完成"
+        case .failed: return "生成失败"
+        }
+    }
+}
+
+struct GenerationRecord: Codable, Identifiable, Equatable, Sendable {
+    var id: UUID = UUID()
+    var topic: String
+    var mainTitle: String
+    var subTitle: String
+    var usedPrompt4x3: String
+    var usedPrompt3x4: String?
+    var referenceImageName: String
+    var promptPresetName: String
+    var image4x3Filename: String?
+    var image3x4Filename: String?
+    var errorMessage: String?
+    var createdAt: Date = Date()
+}
+
+struct TitleSplitResult: Codable, Sendable {
+    var mainTitle: String
+    var subTitle: String
+
+    enum CodingKeys: String, CodingKey {
+        case mainTitle = "main_title"
+        case subTitle = "sub_title"
+    }
+}

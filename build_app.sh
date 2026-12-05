@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_NAME="CoverStudio"
+APP_NAME="chen-cover"
+EXEC_NAME="CoverStudio"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -13,7 +14,7 @@ cd "$ROOT_DIR"
 echo "Building $APP_NAME (release)..."
 swift build -c release
 
-BIN_PATH="$(swift build -c release --show-bin-path)/$APP_NAME"
+BIN_PATH="$(swift build -c release --show-bin-path)/$EXEC_NAME"
 if [[ ! -f "$BIN_PATH" ]]; then
   echo "Error: Binary not found at $BIN_PATH"
   exit 1
@@ -22,8 +23,8 @@ fi
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
-chmod +x "$MACOS_DIR/$APP_NAME"
+cp "$BIN_PATH" "$MACOS_DIR/$EXEC_NAME"
+chmod +x "$MACOS_DIR/$EXEC_NAME"
 
 if [[ -f "$ROOT_DIR/Assets/AppIcon.icns" ]]; then
   cp "$ROOT_DIR/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
@@ -43,9 +44,9 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>CoverStudio</string>
+  <string>chen-cover</string>
   <key>CFBundleDisplayName</key>
-  <string>CoverStudio</string>
+  <string>chen-cover</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundlePackageType</key>

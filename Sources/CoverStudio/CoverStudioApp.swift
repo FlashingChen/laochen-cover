@@ -16,7 +16,7 @@ struct CoverStudioApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("CoverStudio") {
+        WindowGroup("chen-cover") {
             MainWindowView(viewModel: viewModel)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 760)

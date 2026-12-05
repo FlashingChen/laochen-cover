@@ -1,5 +1,108 @@
 import Foundation
 
+enum PosterAspect: String, Hashable, Sendable {
+    case ratio4x3
+    case ratio3x4
+}
+
+struct ResolutionOption: Identifiable, Hashable, Sendable {
+    let value: String
+    let tier: String
+    let isDefault: Bool
+
+    var id: String { value }
+
+    var compactLabel: String {
+        let formatted = ImageResolutionCatalog.formattedDimension(value)
+        return tier.isEmpty ? formatted : "\(formatted) · \(tier)"
+    }
+
+    var menuLabel: String {
+        isDefault ? "\(compactLabel)（默认）" : compactLabel
+    }
+}
+
+enum ImageResolutionCatalog {
+    static let standard4x3: [ResolutionOption] = [
+        ResolutionOption(value: "1152x864", tier: "1K", isDefault: true),
+        ResolutionOption(value: "1792x1344", tier: "1.5K", isDefault: false),
+        ResolutionOption(value: "2304x1728", tier: "2K", isDefault: false),
+        ResolutionOption(value: "2368x1776", tier: "2K Ark", isDefault: false)
+    ]
+
+    static let standard3x4: [ResolutionOption] = [
+        ResolutionOption(value: "864x1152", tier: "1K", isDefault: true),
+        ResolutionOption(value: "1344x1792", tier: "1.5K", isDefault: false),
+        ResolutionOption(value: "1728x2304", tier: "2K", isDefault: false),
+        ResolutionOption(value: "1776x2368", tier: "2K Ark", isDefault: false)
+    ]
+
+    static func options4x3(including current: String) -> [ResolutionOption] {
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !standard4x3.contains(where: { $0.value == trimmed }) else {
+            return standard4x3
+        }
+        return standard4x3 + [ResolutionOption(value: trimmed, tier: "自定义", isDefault: false)]
+    }
+
+    static func options3x4(including current: String) -> [ResolutionOption] {
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !standard3x4.contains(where: { $0.value == trimmed }) else {
+            return standard3x4
+        }
+        return standard3x4 + [ResolutionOption(value: trimmed, tier: "自定义", isDefault: false)]
+    }
+
+    static func tierLabel(for size: String) -> String {
+        let normalized = size.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let option = (standard4x3 + standard3x4).first(where: { $0.value.lowercased() == normalized }) {
+            return option.tier.hasPrefix("2K") ? "2K" : option.tier
+        }
+        return formattedDimension(size)
+    }
+
+    static func compactLabel(for size: String, is3x4: Bool) -> String {
+        let list = is3x4 ? options3x4(including: size) : options4x3(including: size)
+        if let matched = list.first(where: { $0.value == size }) {
+            return matched.compactLabel
+        }
+        return formattedDimension(size)
+    }
+
+    static func formattedDimension(_ raw: String) -> String {
+        let separators = CharacterSet(charactersIn: "xX×*")
+        let parts = raw
+            .components(separatedBy: separators)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if parts.count == 2 {
+            return "\(parts[0]) × \(parts[1])"
+        }
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+struct ConnectionTestResult: Equatable, Sendable {
+    enum Status: Equatable, Sendable {
+        case testing
+        case success
+        case failure
+    }
+
+    var status: Status
+    var message: String
+}
+
+struct ToastPayload: Equatable, Sendable {
+    let id: UUID
+    let message: String
+
+    init(message: String) {
+        self.id = UUID()
+        self.message = message
+    }
+}
+
 struct TextLLMConfig: Codable, Equatable, Sendable {
     var baseURL: String = "https://api.openai.com/v1"
     var apiKey: String = ""
@@ -106,6 +209,15 @@ enum GenerationPhase: String, Codable, Sendable {
         case .generating3x4: return "3/3 正在基于 4:3 延展生成 3:4 竖版封面..."
         case .completed: return "生成完成"
         case .failed: return "生成失败"
+        }
+    }
+
+    var shortButtonText: String {
+        switch self {
+        case .splittingTitle: return "拆分标题中..."
+        case .generating4x3: return "生成 4:3 中..."
+        case .generating3x4: return "生成 3:4 中..."
+        default: return "处理中..."
         }
     }
 }

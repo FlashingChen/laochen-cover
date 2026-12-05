@@ -3,8 +3,11 @@ import SwiftUI
 
 struct HistoryView: View {
     @Bindable var viewModel: StudioViewModel
+    @FocusState private var isSearchFocused: Bool
     @State private var searchText = ""
     @State private var selectedRecordId: UUID?
+    @State private var hoveredRecordId: UUID?
+    @State private var deletingRecord: GenerationRecord?
 
     private var filteredRecords: [GenerationRecord] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -27,17 +30,59 @@ struct HistoryView: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
+                    Text("历史档案")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(TheaterTheme.textPrimary)
+                    Text("\(viewModel.history.count)")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .tracking(TheaterTheme.labelTracking)
                         .foregroundStyle(TheaterTheme.textDim)
-                    TextField("搜索主题或标题...", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(TheaterTheme.bg, in: Capsule())
+                    Spacer()
                 }
-                .padding(10)
-                .background(TheaterTheme.bg, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(TheaterTheme.border, lineWidth: 1))
-                .padding(12)
+                .padding(.horizontal, 14)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundStyle(isSearchFocused ? TheaterTheme.accent : TheaterTheme.textDim)
+                    TextField(
+                        "",
+                        text: $searchText,
+                        prompt: Text("搜索主题或标题...").foregroundStyle(TheaterTheme.textDim)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(TheaterTheme.textPrimary)
+                    .focused($isSearchFocused)
+
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TheaterTheme.textDim)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("清空搜索")
+                        .accessibilityLabel("清空搜索")
+                    }
+                }
+                .theaterFieldContainer(
+                    focused: isSearchFocused,
+                    cornerRadius: TheaterTheme.pillRadius,
+                    height: 36,
+                    horizontalPadding: 10
+                )
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
 
                 Divider().overlay(TheaterTheme.borderSubtle)
 
@@ -56,6 +101,7 @@ struct HistoryView: View {
                         VStack(spacing: 6) {
                             ForEach(filteredRecords) { record in
                                 let isSelected = selectedRecord?.id == record.id
+                                let isHovered = hoveredRecordId == record.id
                                 Button {
                                     selectedRecordId = record.id
                                 } label: {
@@ -69,21 +115,31 @@ struct HistoryView: View {
                                             ratioBadge("3:4", active: record.image3x4Filename != nil, color: TheaterTheme.secondaryAccent)
                                             Spacer()
                                             Text(record.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                                .font(.system(size: 10).monospacedDigit())
+                                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                                .tracking(TheaterTheme.labelTracking)
                                                 .foregroundStyle(TheaterTheme.textDim)
                                         }
                                     }
                                     .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .fill(isSelected ? TheaterTheme.surfaceElevated : Color.clear)
+                                        RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
+                                            .fill(
+                                                isSelected
+                                                    ? TheaterTheme.surfaceElevated
+                                                    : (isHovered ? TheaterTheme.surfaceHover.opacity(0.55) : Color.clear)
+                                            )
                                     )
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 8)
+                                        RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
                                             .stroke(isSelected ? TheaterTheme.accent.opacity(0.65) : Color.clear, lineWidth: 1)
                                     )
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .onHover { hovering in
+                                    hoveredRecordId = hovering ? record.id : (hoveredRecordId == record.id ? nil : hoveredRecordId)
+                                }
                             }
                         }
                         .padding(10)
@@ -91,67 +147,106 @@ struct HistoryView: View {
                 }
             }
             .frame(width: 290)
-            .background(TheaterTheme.surface.opacity(0.55))
+            .background(TheaterTheme.surface)
 
             Divider().overlay(TheaterTheme.borderSubtle)
 
             if let record = selectedRecord {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .top, spacing: 16) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 Text(record.topic)
-                                    .font(.system(size: 19, weight: .bold))
-                                Text("主标题：\(record.mainTitle)   ·   副标题：\(record.subTitle)")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(TheaterTheme.textSecondary)
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(TheaterTheme.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text("主标题")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .tracking(TheaterTheme.labelTracking)
+                                            .foregroundStyle(TheaterTheme.accent)
+                                        Text(record.mainTitle.isEmpty ? "—" : record.mainTitle)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(TheaterTheme.textSecondary)
+                                            .lineLimit(2)
+                                    }
+                                    if !record.subTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        HStack(spacing: 6) {
+                                            Text("副标题")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .tracking(TheaterTheme.labelTracking)
+                                                .foregroundStyle(TheaterTheme.secondaryAccent)
+                                            Text(record.subTitle)
+                                                .font(.system(size: 13))
+                                                .foregroundStyle(TheaterTheme.textSecondary)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                }
+
                                 Text("预设：\(record.promptPresetName) · 底图：\(record.referenceImageName)")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .tracking(TheaterTheme.labelTracking)
                                     .foregroundStyle(TheaterTheme.textDim)
                             }
-                            Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
                             HStack(spacing: 8) {
                                 Button("载入舞台") {
                                     viewModel.loadRecordIntoStudio(record)
                                     viewModel.selectedSection = .studio
                                 }
-                                .buttonStyle(TheaterGhostButtonStyle())
+                                .buttonStyle(TheaterGhostButtonStyle(height: 36))
 
                                 Button("一键导出") {
                                     viewModel.exportPair(record: record)
                                 }
-                                .buttonStyle(TheaterPrimaryButtonStyle())
+                                .buttonStyle(TheaterPrimaryButtonStyle(height: 36))
 
                                 Button {
                                     viewModel.revealInFinder(record: record)
                                 } label: {
                                     Image(systemName: "folder")
                                 }
-                                .buttonStyle(TheaterGhostButtonStyle())
+                                .buttonStyle(TheaterGhostButtonStyle(height: 36))
+                                .help("在 Finder 中打开记录目录")
+                                .accessibilityLabel("在 Finder 中打开记录目录")
+
+                                Divider()
+                                    .frame(height: 20)
+                                    .overlay(TheaterTheme.border)
+                                    .padding(.horizontal, 4)
 
                                 Button {
-                                    viewModel.deleteHistoryRecord(record)
+                                    deletingRecord = record
                                 } label: {
                                     Image(systemName: "trash")
                                         .foregroundStyle(TheaterTheme.danger)
                                 }
-                                .buttonStyle(TheaterGhostButtonStyle())
+                                .buttonStyle(TheaterGhostButtonStyle(height: 36))
+                                .help("永久删除该记录")
+                                .accessibilityLabel("永久删除该记录")
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                         }
 
+                        // Dual equal-height posters (512 + 24 + 288 = 824) aligned with prompt cards below
                         HStack(alignment: .top, spacing: 24) {
                             historyImageBox(
                                 title: "4:3 横版",
                                 url: StorageService.shared.historyImageURL(recordId: record.id, filename: record.image4x3Filename),
-                                aspect: 4.0 / 3.0,
+                                width: 512,
+                                height: 384,
                                 accent: TheaterTheme.accent,
                                 onSave: { viewModel.saveSingleImage(record: record, is3x4: false) }
                             )
                             historyImageBox(
                                 title: "3:4 竖版",
                                 url: StorageService.shared.historyImageURL(recordId: record.id, filename: record.image3x4Filename),
-                                aspect: 3.0 / 4.0,
+                                width: 288,
+                                height: 384,
                                 accent: TheaterTheme.secondaryAccent,
                                 onSave: { viewModel.saveSingleImage(record: record, is3x4: true) }
                             )
@@ -163,27 +258,29 @@ struct HistoryView: View {
                                 .foregroundStyle(TheaterTheme.textSecondary)
 
                             Text(record.usedPrompt4x3)
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(.system(size: 13, design: .monospaced))
                                 .foregroundStyle(TheaterTheme.textSecondary)
                                 .textSelection(.enabled)
                                 .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(TheaterTheme.surface, in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(TheaterTheme.borderSubtle, lineWidth: 1))
+                                .background(TheaterTheme.surface, in: RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
+                                .overlay(RoundedRectangle(cornerRadius: TheaterTheme.pillRadius).stroke(TheaterTheme.borderSubtle, lineWidth: 1))
 
                             if let p34 = record.usedPrompt3x4 {
                                 Text(p34)
-                                    .font(.system(size: 12, design: .monospaced))
+                                    .font(.system(size: 13, design: .monospaced))
                                     .foregroundStyle(TheaterTheme.textSecondary)
                                     .textSelection(.enabled)
                                     .padding(12)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(TheaterTheme.surface, in: RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(TheaterTheme.borderSubtle, lineWidth: 1))
+                                    .background(TheaterTheme.surface, in: RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
+                                    .overlay(RoundedRectangle(cornerRadius: TheaterTheme.pillRadius).stroke(TheaterTheme.borderSubtle, lineWidth: 1))
                             }
                         }
                     }
+                    .frame(maxWidth: 824, alignment: .leading)
                     .padding(24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
                 VStack(spacing: 10) {
@@ -199,20 +296,58 @@ struct HistoryView: View {
         }
         .background(TheaterTheme.bg)
         .onAppear {
-            selectedRecordId = viewModel.history.first?.id
+            syncSelection()
         }
+        .onChange(of: viewModel.history) { _, _ in
+            syncSelection()
+        }
+        .confirmationDialog(
+            "确认永久删除该历史记录？",
+            isPresented: Binding(
+                get: { deletingRecord != nil },
+                set: { if !$0 { deletingRecord = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("永久删除", role: .destructive) {
+                if let target = deletingRecord {
+                    viewModel.deleteHistoryRecord(target)
+                }
+                deletingRecord = nil
+            }
+            Button("取消", role: .cancel) {
+                deletingRecord = nil
+            }
+        } message: {
+            Text("将永久删除记录「\(deletingRecord?.topic ?? "")」及其本地 4:3 / 3:4 封面图片文件，此操作不可恢复。")
+        }
+    }
+
+    private func syncSelection() {
+        if let id = selectedRecordId, viewModel.history.contains(where: { $0.id == id }) {
+            return
+        }
+        selectedRecordId = viewModel.history.first?.id
     }
 
     private func ratioBadge(_ text: String, active: Bool, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .bold).monospacedDigit())
+            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+            .tracking(TheaterTheme.labelTracking)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(active ? color.opacity(0.18) : TheaterTheme.surface, in: Capsule())
+            .background(active ? color.opacity(0.18) : TheaterTheme.bg, in: Capsule())
             .foregroundStyle(active ? color : TheaterTheme.textDim)
     }
 
-    private func historyImageBox(title: String, url: URL?, aspect: CGFloat, accent: Color, onSave: @escaping () -> Void) -> some View {
+    private func historyImageBox(
+        title: String,
+        url: URL?,
+        width: CGFloat,
+        height: CGFloat,
+        accent: Color,
+        onSave: @escaping () -> Void
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title)
@@ -223,24 +358,28 @@ struct HistoryView: View {
                         .buttonStyle(TheaterGhostButtonStyle())
                 }
             }
+            .frame(width: width)
 
             ZStack {
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: TheaterTheme.controlRadius)
                     .fill(TheaterTheme.surface)
                 if let url, let img = NSImage(contentsOf: url) {
                     Image(nsImage: img)
                         .resizable()
                         .scaledToFill()
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .frame(width: width, height: height)
+                        .clipShape(RoundedRectangle(cornerRadius: TheaterTheme.controlRadius))
                 } else {
                     Text("未生成")
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .foregroundStyle(TheaterTheme.textDim)
                 }
             }
-            .aspectRatio(aspect, contentMode: .fit)
-            .frame(maxWidth: aspect > 1 ? 460 : 345)
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(url != nil ? accent.opacity(0.55) : TheaterTheme.border, lineWidth: 1))
+            .frame(width: width, height: height)
+            .overlay(
+                RoundedRectangle(cornerRadius: TheaterTheme.controlRadius)
+                    .stroke(url != nil ? accent.opacity(0.55) : TheaterTheme.border, lineWidth: 1)
+            )
         }
     }
 }

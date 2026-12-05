@@ -1,6 +1,17 @@
 import AppKit
 import Foundation
 
+enum StorageError: LocalizedError {
+    case unsupportedImageFile(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedImageFile(let filename):
+            return "「\(filename)」不是有效的图片文件，请选择 PNG、JPG、HEIC 或 WebP 图片。"
+        }
+    }
+}
+
 final class StorageService: Sendable {
     static let shared = StorageService()
 
@@ -80,8 +91,15 @@ final class StorageService: Sendable {
 
     func importReferenceImage(from sourceURL: URL, name: String, makeDefault: Bool, existing: [ReferenceImagePreset]) throws -> (ReferenceImagePreset, [ReferenceImagePreset]) {
         ensureDirectories()
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDir), !isDir.boolValue else {
+            throw StorageError.unsupportedImageFile(sourceURL.lastPathComponent)
+        }
         let rawData = try Data(contentsOf: sourceURL)
-        let normalizedData = normalizeImageForStorage(rawData) ?? rawData
+        guard Self.isValidImageData(rawData),
+              let normalizedData = normalizeImageForStorage(rawData) else {
+            throw StorageError.unsupportedImageFile(sourceURL.lastPathComponent)
+        }
         let ext = normalizedData.isPNG ? "png" : "jpg"
         let id = UUID()
         let filename = "\(id.uuidString).\(ext)"
@@ -187,8 +205,29 @@ final class StorageService: Sendable {
         return "data:\(mime);base64,\(prepared.base64EncodedString())"
     }
 
+    static func isValidImageFile(at url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+              !isDir.boolValue,
+              let data = try? Data(contentsOf: url) else {
+            return false
+        }
+        return isValidImageData(data)
+    }
+
+    static func isValidImageData(_ data: Data) -> Bool {
+        guard !data.isEmpty,
+              let image = NSImage(data: data),
+              image.isValid else {
+            return false
+        }
+        let hasBitmap = image.representations.contains { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }
+        return hasBitmap || (image.size.width > 0 && image.size.height > 0)
+    }
+
     private func normalizeImageForStorage(_ data: Data) -> Data? {
         if data.isJPEG || data.isPNG {
+            guard Self.isValidImageData(data) else { return nil }
             return data
         }
         guard let image = NSImage(data: data),

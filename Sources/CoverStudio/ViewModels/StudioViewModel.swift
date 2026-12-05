@@ -30,6 +30,7 @@ final class StudioViewModel {
     var selectedSection: SidebarSection = .studio
 
     var settings: AppSettings
+    private(set) var lastSavedSettings: AppSettings
     var imagePresets: [ReferenceImagePreset]
     var promptPresets: [PromptPreset]
     var history: [GenerationRecord]
@@ -43,7 +44,7 @@ final class StudioViewModel {
 
     var phase: GenerationPhase = .idle
     var errorMessage: String?
-    var toastMessage: String?
+    var toast: ToastPayload?
 
     var currentRecord: GenerationRecord?
     var editableMainTitle: String = ""
@@ -51,10 +52,13 @@ final class StudioViewModel {
     var preview4x3Image: NSImage?
     var preview3x4Image: NSImage?
 
+    // Prompt editor draft (shared so tab switches can detect & guard unsaved edits)
+    var draftPromptPreset: PromptPreset?
+
     // Settings test states
-    var textTestStatus: String?
+    var textTestResult: ConnectionTestResult?
     var isTestingTextAPI: Bool = false
-    var imageTestStatus: String?
+    var imageTestResult: ConnectionTestResult?
     var isTestingImageAPI: Bool = false
 
     init() {
@@ -64,6 +68,7 @@ final class StudioViewModel {
         let loadedHistory = storage.loadHistory()
 
         self.settings = loadedSettings
+        self.lastSavedSettings = loadedSettings
         self.imagePresets = loadedImages
         self.promptPresets = loadedPrompts
         self.history = loadedHistory
@@ -79,6 +84,18 @@ final class StudioViewModel {
 
     var isBusy: Bool {
         phase == .splittingTitle || phase == .generating4x3 || phase == .generating3x4
+    }
+
+    var hasUnsavedSettings: Bool {
+        settings != lastSavedSettings
+    }
+
+    var hasUnsavedPromptDraft: Bool {
+        guard let draft = draftPromptPreset,
+              let saved = promptPresets.first(where: { $0.id == draft.id }) else {
+            return false
+        }
+        return draft != saved
     }
 
     var activeImagePreset: ReferenceImagePreset? {
@@ -108,9 +125,54 @@ final class StudioViewModel {
 
     var activeReferenceImageName: String {
         if let temporaryImageURL {
-            return "临时图片：\(temporaryImageURL.lastPathComponent)"
+            return "临时：\(temporaryImageURL.lastPathComponent)"
         }
         return activeImagePreset?.name ?? "未使用底图"
+    }
+
+    // MARK: - Toast Helpers
+
+    func showToast(_ message: String) {
+        toast = ToastPayload(message: message)
+    }
+
+    func clearToast() {
+        toast = nil
+    }
+
+    // MARK: - Prompt Draft Helpers
+
+    func loadPromptDraft(for id: UUID) {
+        if let found = promptPresets.first(where: { $0.id == id }) {
+            draftPromptPreset = found
+        }
+    }
+
+    func commitPromptDraft() {
+        guard let draft = draftPromptPreset else { return }
+        savePromptPreset(draft)
+        showToast("已保存预设「\(draft.name)」")
+    }
+
+    func discardPromptDraft() {
+        guard let draft = draftPromptPreset,
+              let saved = promptPresets.first(where: { $0.id == draft.id }) else {
+            draftPromptPreset = nil
+            return
+        }
+        draftPromptPreset = saved
+    }
+
+    // MARK: - Reference Image Drop Validation
+
+    func setTemporaryReferenceImage(url: URL) {
+        guard StorageService.isValidImageFile(at: url) else {
+            errorMessage = StorageError.unsupportedImageFile(url.lastPathComponent).localizedDescription
+            return
+        }
+        errorMessage = nil
+        temporaryImageURL = url
+        showToast("已临时使用底图「\(url.lastPathComponent)」")
     }
 
     // MARK: - Pipeline Actions
@@ -124,7 +186,7 @@ final class StudioViewModel {
         guard !isBusy else { return }
 
         errorMessage = nil
-        toastMessage = nil
+        clearToast()
 
         let refURL = activeReferenceImageURL
         let refName = activeReferenceImageName
@@ -175,9 +237,6 @@ final class StudioViewModel {
                     promptPresetName: preset.name,
                     createdAt: Date()
                 )
-                currentRecord = record
-                preview4x3Image = nil
-                preview3x4Image = nil
 
                 let refDataURI: String?
                 if let refURL {
@@ -196,6 +255,7 @@ final class StudioViewModel {
                 let saved4x3URL = try storage.saveHistoryImage(bytes4x3, recordId: record.id, filename: "cover_4x3.png")
                 record.image4x3Filename = "cover_4x3.png"
                 preview4x3Image = NSImage(contentsOf: saved4x3URL)
+                preview3x4Image = nil
                 upsertHistory(record)
                 currentRecord = record
 
@@ -217,7 +277,7 @@ final class StudioViewModel {
                 }
 
                 phase = .completed
-                toastMessage = shouldChain ? "4:3 与 3:4 封面已全部生成完毕" : "4:3 封面已生成，满意后可点击「基于 4:3 生成 3:4」"
+                showToast(shouldChain ? "4:3 与 3:4 封面已全部生成完毕" : "4:3 封面已生成，满意后可点击「基于此图生成 3:4」")
             } catch {
                 phase = .failed
                 errorMessage = error.localizedDescription
@@ -237,7 +297,7 @@ final class StudioViewModel {
         guard !isBusy else { return }
 
         errorMessage = nil
-        toastMessage = nil
+        clearToast()
 
         let effectiveTopic = trimmedTopic.isEmpty ? mainTitle : trimmedTopic
         let effectiveMain = mainTitle.isEmpty ? effectiveTopic : mainTitle
@@ -272,9 +332,6 @@ final class StudioViewModel {
                     promptPresetName: preset.name,
                     createdAt: Date()
                 )
-                currentRecord = record
-                preview4x3Image = nil
-                preview3x4Image = nil
 
                 let refDataURI = try refURL.map { try storage.makeDataURI(from: $0) }
 
@@ -288,6 +345,7 @@ final class StudioViewModel {
                 let saved4x3URL = try storage.saveHistoryImage(bytes4x3, recordId: record.id, filename: "cover_4x3.png")
                 record.image4x3Filename = "cover_4x3.png"
                 preview4x3Image = NSImage(contentsOf: saved4x3URL)
+                preview3x4Image = nil
                 upsertHistory(record)
                 currentRecord = record
 
@@ -309,7 +367,7 @@ final class StudioViewModel {
                 }
 
                 phase = .completed
-                toastMessage = "已按当前标题重新生成"
+                showToast("已按当前标题重新生成")
             } catch {
                 phase = .failed
                 errorMessage = error.localizedDescription
@@ -326,7 +384,7 @@ final class StudioViewModel {
         guard !isBusy else { return }
 
         errorMessage = nil
-        toastMessage = nil
+        clearToast()
 
         let preset = activePromptPreset
         let currentSettings = settings
@@ -354,7 +412,7 @@ final class StudioViewModel {
                 upsertHistory(record)
                 currentRecord = record
                 phase = .completed
-                toastMessage = "3:4 竖版封面已生成完毕"
+                showToast("3:4 竖版封面已生成完毕")
             } catch {
                 phase = .failed
                 errorMessage = error.localizedDescription
@@ -396,10 +454,17 @@ final class StudioViewModel {
         history.removeAll { $0.id == record.id }
         try? storage.saveHistory(history)
         if currentRecord?.id == record.id {
-            currentRecord = nil
-            preview4x3Image = nil
-            preview3x4Image = nil
+            if let next = history.first {
+                loadRecordIntoStudio(next)
+            } else {
+                currentRecord = nil
+                editableMainTitle = ""
+                editableSubTitle = ""
+                preview4x3Image = nil
+                preview3x4Image = nil
+            }
         }
+        showToast("已删除历史记录")
     }
 
     func saveSingleImage(record: GenerationRecord, is3x4: Bool) {
@@ -419,7 +484,7 @@ final class StudioViewModel {
                     try FileManager.default.removeItem(at: dest)
                 }
                 try FileManager.default.copyItem(at: sourceURL, to: dest)
-                toastMessage = "已保存至 \(dest.lastPathComponent)"
+                showToast("已保存至 \(dest.lastPathComponent)")
             } catch {
                 errorMessage = "保存失败：\(error.localizedDescription)"
             }
@@ -471,7 +536,7 @@ final class StudioViewModel {
             }
             if !exportedURLs.isEmpty {
                 NSWorkspace.shared.activateFileViewerSelecting(exportedURLs)
-                toastMessage = "已导出 \(exportedURLs.count) 张图片到 \(exportDir.lastPathComponent)"
+                showToast("已导出 \(exportedURLs.count) 张图片到 \(exportDir.lastPathComponent)")
             }
         } catch {
             errorMessage = "导出失败：\(error.localizedDescription)"
@@ -507,7 +572,8 @@ final class StudioViewModel {
             imagePresets = updated
             selectedImagePresetId = created.id
             temporaryImageURL = nil
-            toastMessage = "已添加底图「\(created.name)」"
+            errorMessage = nil
+            showToast("已添加底图「\(created.name)」")
         } catch {
             errorMessage = "导入底图失败：\(error.localizedDescription)"
         }
@@ -519,14 +585,22 @@ final class StudioViewModel {
         }
         selectedImagePresetId = preset.id
         temporaryImageURL = nil
-        try? storage.saveReferenceImagePresets(imagePresets)
+        do {
+            try storage.saveReferenceImagePresets(imagePresets)
+        } catch {
+            errorMessage = "保存底图预设失败：\(error.localizedDescription)"
+        }
     }
 
     func renameImagePreset(_ preset: ReferenceImagePreset, newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let idx = imagePresets.firstIndex(where: { $0.id == preset.id }) else { return }
         imagePresets[idx].name = trimmed
-        try? storage.saveReferenceImagePresets(imagePresets)
+        do {
+            try storage.saveReferenceImagePresets(imagePresets)
+        } catch {
+            errorMessage = "重命名底图失败：\(error.localizedDescription)"
+        }
     }
 
     func deleteImagePreset(_ preset: ReferenceImagePreset) {
@@ -538,7 +612,12 @@ final class StudioViewModel {
         if selectedImagePresetId == preset.id {
             selectedImagePresetId = imagePresets.first(where: { $0.isDefault })?.id ?? imagePresets.first?.id
         }
-        try? storage.saveReferenceImagePresets(imagePresets)
+        do {
+            try storage.saveReferenceImagePresets(imagePresets)
+            showToast("已删除底图「\(preset.name)」")
+        } catch {
+            errorMessage = "删除底图后保存列表失败：\(error.localizedDescription)"
+        }
     }
 
     func imageForPreset(_ preset: ReferenceImagePreset) -> NSImage? {
@@ -558,7 +637,14 @@ final class StudioViewModel {
                 promptPresets[idx].isDefault = false
             }
         }
-        try? storage.savePromptPresets(promptPresets)
+        if draftPromptPreset?.id == preset.id {
+            draftPromptPreset = preset
+        }
+        do {
+            try storage.savePromptPresets(promptPresets)
+        } catch {
+            errorMessage = "保存提示词预设失败：\(error.localizedDescription)"
+        }
     }
 
     func createPromptPreset(copyFrom source: PromptPreset? = nil) -> PromptPreset {
@@ -573,7 +659,11 @@ final class StudioViewModel {
             createdAt: Date()
         )
         promptPresets.append(created)
-        try? storage.savePromptPresets(promptPresets)
+        do {
+            try storage.savePromptPresets(promptPresets)
+        } catch {
+            errorMessage = "创建提示词预设失败：\(error.localizedDescription)"
+        }
         return created
     }
 
@@ -582,7 +672,19 @@ final class StudioViewModel {
             promptPresets[idx].isDefault = (promptPresets[idx].id == preset.id)
         }
         selectedPromptPresetId = preset.id
-        try? storage.savePromptPresets(promptPresets)
+        if var draft = draftPromptPreset, draft.id == preset.id {
+            draft.isDefault = true
+            draftPromptPreset = draft
+        } else if var draft = draftPromptPreset {
+            draft.isDefault = false
+            draftPromptPreset = draft
+        }
+        do {
+            try storage.savePromptPresets(promptPresets)
+            showToast("已将「\(preset.name)」设为默认预设")
+        } catch {
+            errorMessage = "设置默认预设失败：\(error.localizedDescription)"
+        }
     }
 
     func deletePromptPreset(_ preset: PromptPreset) {
@@ -597,7 +699,15 @@ final class StudioViewModel {
         if selectedPromptPresetId == preset.id {
             selectedPromptPresetId = promptPresets.first(where: { $0.isDefault })?.id ?? promptPresets.first?.id
         }
-        try? storage.savePromptPresets(promptPresets)
+        if draftPromptPreset?.id == preset.id {
+            draftPromptPreset = promptPresets.first
+        }
+        do {
+            try storage.savePromptPresets(promptPresets)
+            showToast("已删除提示词预设「\(preset.name)」")
+        } catch {
+            errorMessage = "删除提示词预设失败：\(error.localizedDescription)"
+        }
     }
 
     // MARK: - Settings Persistence & Connection Tests
@@ -605,10 +715,19 @@ final class StudioViewModel {
     func persistSettings() {
         do {
             try storage.saveSettings(settings)
-            toastMessage = "配置已保存"
+            lastSavedSettings = settings
+            errorMessage = nil
+            showToast("配置已保存")
         } catch {
             errorMessage = "保存配置失败：\(error.localizedDescription)"
         }
+    }
+
+    func revertUnsavedSettings() {
+        settings = lastSavedSettings
+        textTestResult = nil
+        imageTestResult = nil
+        showToast("已还原为上次保存的配置")
     }
 
     func chooseDefaultExportDirectory() {
@@ -619,21 +738,32 @@ final class StudioViewModel {
         panel.prompt = "设为默认导出目录"
         if panel.runModal() == .OK, let url = panel.url {
             settings.defaultExportPath = url.path
-            persistSettings()
+        }
+    }
+
+    func clearTextTestResult() {
+        if !isTestingTextAPI {
+            textTestResult = nil
+        }
+    }
+
+    func clearImageTestResult() {
+        if !isTestingImageAPI {
+            imageTestResult = nil
         }
     }
 
     func testTextConnection() {
         guard !isTestingTextAPI else { return }
         isTestingTextAPI = true
-        textTestStatus = "正在测试连接..."
+        textTestResult = ConnectionTestResult(status: .testing, message: "正在测试连接...")
         let cfg = settings.textLLM
         Task {
             do {
                 let msg = try await textService.testConnection(config: cfg)
-                textTestStatus = "✅ \(msg)"
+                textTestResult = ConnectionTestResult(status: .success, message: msg)
             } catch {
-                textTestStatus = "❌ \(error.localizedDescription)"
+                textTestResult = ConnectionTestResult(status: .failure, message: error.localizedDescription)
             }
             isTestingTextAPI = false
         }
@@ -642,14 +772,14 @@ final class StudioViewModel {
     func testImageConnection() {
         guard !isTestingImageAPI else { return }
         isTestingImageAPI = true
-        imageTestStatus = "正在测试连接..."
+        imageTestResult = ConnectionTestResult(status: .testing, message: "正在测试连接...")
         let cfg = settings.imageGen
         Task {
             do {
                 let msg = try await imageService.testConnection(config: cfg)
-                imageTestStatus = "✅ \(msg)"
+                imageTestResult = ConnectionTestResult(status: .success, message: msg)
             } catch {
-                imageTestStatus = "❌ \(error.localizedDescription)"
+                imageTestResult = ConnectionTestResult(status: .failure, message: error.localizedDescription)
             }
             isTestingImageAPI = false
         }

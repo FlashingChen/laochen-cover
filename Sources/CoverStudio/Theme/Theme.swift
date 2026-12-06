@@ -33,6 +33,27 @@ enum TheaterTheme {
 
     // Typography tracking (+0.02em for 11pt labels)
     static let labelTracking: CGFloat = 0.22
+
+    // One-take spring motion tokens
+    static let morphSpring = Animation.spring(response: 0.42, dampingFraction: 0.84)
+    static let quickSpring = Animation.spring(response: 0.30, dampingFraction: 0.82)
+    static let heroSpring = Animation.spring(response: 0.44, dampingFraction: 0.86)
+}
+
+struct AspectRatioGlyph: View {
+    let aspect: CoverAspectRatio
+    var maxSide: CGFloat = 14
+    var color: Color = TheaterTheme.textSecondary
+    var lineWidth: CGFloat = 1.35
+
+    var body: some View {
+        let size = aspect.glyphSize(maxSide: maxSide)
+        RoundedRectangle(cornerRadius: 2.2)
+            .stroke(color, lineWidth: lineWidth)
+            .frame(width: size.width, height: size.height)
+            .frame(width: maxSide + 2, height: maxSide + 2)
+            .animation(TheaterTheme.quickSpring, value: aspect)
+    }
 }
 
 extension Color {

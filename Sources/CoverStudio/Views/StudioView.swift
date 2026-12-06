@@ -2,6 +2,13 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct SlotFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 struct StudioView: View {
     private enum FocusField: Hashable {
         case topic
@@ -10,29 +17,45 @@ struct StudioView: View {
     }
 
     @Bindable var viewModel: StudioViewModel
+    let heroNamespace: Namespace.ID
+
+    @Namespace private var filmstripNamespace
     @FocusState private var focusedField: FocusField?
     @State private var showFileImporter = false
     @State private var showPortraitPopover = false
     @State private var showPresetPopover = false
+    @State private var ratioPopoverSlotId: UUID?
     @State private var isDropTargeted = false
-    @State private var hoveredTile: PosterAspect?
+    @State private var hoveredSlotId: UUID?
+    @State private var hoveredAddSlot = false
     @State private var hoveredFilmstripId: UUID?
     @State private var filmstripScrollIndex: Int = 0
-    @State private var lightboxItem: LightboxPayload?
+    @State private var slotFrames: [UUID: CGRect] = [:]
+    @State private var sweepProgress: CGFloat = 0
+    @State private var sweepOpacity: Double = 0
+    @State private var pendingScrollSlotId: UUID?
 
     private var showInlineTitleEditor: Bool {
         viewModel.currentRecord != nil || !viewModel.editableMainTitle.isEmpty
     }
 
+    private var masterRatioLabel: String {
+        viewModel.masterSlot?.aspectRatio.label ?? "4:3"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 12) {
+            VStack(spacing: showInlineTitleEditor ? 10 : 0) {
                 floatingCommandBar
-                inlineTitleSlot
+                if showInlineTitleEditor {
+                    inlineTitleBar
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 16)
-            .padding(.bottom, 10)
+            .padding(.bottom, 8)
+            .animation(TheaterTheme.morphSpring, value: showInlineTitleEditor)
 
             posterFocusStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -50,9 +73,6 @@ struct StudioView: View {
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 viewModel.setTemporaryReferenceImage(url: url)
             }
-        }
-        .sheet(item: $lightboxItem) { payload in
-            LightboxView(title: payload.title, image: payload.image)
         }
     }
 
@@ -79,8 +99,8 @@ struct StudioView: View {
                 .foregroundStyle(TheaterTheme.textPrimary)
                 .focused($focusedField, equals: .topic)
                 .onSubmit {
-                    if !viewModel.isBusy {
-                        viewModel.runFullPipeline()
+                    if !viewModel.isMasterGenerating {
+                        viewModel.runMasterPipeline()
                     }
                 }
 
@@ -95,8 +115,8 @@ struct StudioView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("清空视频主题")
-                    .accessibilityLabel("清空视频主题")
+                    .help("清空主题")
+                    .accessibilityLabel("清空主题")
                 }
             }
             .theaterFieldContainer(
@@ -106,10 +126,10 @@ struct StudioView: View {
             )
 
             Button {
-                viewModel.runFullPipeline()
+                viewModel.runMasterPipeline()
             } label: {
                 HStack(spacing: 7) {
-                    if viewModel.isBusy {
+                    if viewModel.isMasterGenerating {
                         ProgressView()
                             .controlSize(.small)
                             .tint(TheaterTheme.accentInk)
@@ -117,15 +137,16 @@ struct StudioView: View {
                         Image(systemName: "sparkles")
                     }
                     Text(
-                        viewModel.isBusy
+                        viewModel.isMasterGenerating
                             ? viewModel.phase.shortButtonText
-                            : (viewModel.autoChain3x4 ? "一键双图 · \(tierTag)" : "生成 4:3 · \(tierTag)")
+                            : "\(masterRatioLabel) · \(tierTag)"
                     )
+                    .monospacedDigit()
                     .lineLimit(1)
                 }
             }
-            .buttonStyle(TheaterPrimaryButtonStyle(height: 40, minWidth: 148))
-            .disabled(viewModel.isBusy)
+            .buttonStyle(TheaterPrimaryButtonStyle(height: 40, minWidth: 132))
+            .disabled(viewModel.isMasterGenerating)
         }
         .padding(10)
         .background(TheaterTheme.surface, in: RoundedRectangle(cornerRadius: TheaterTheme.cardRadius))
@@ -174,7 +195,7 @@ struct StudioView: View {
                         .foregroundStyle(TheaterTheme.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .frame(maxWidth: 112, alignment: .leading)
+                        .frame(maxWidth: 108, alignment: .leading)
                 }
 
                 Image(systemName: "chevron.down")
@@ -191,8 +212,8 @@ struct StudioView: View {
             .contentShape(RoundedRectangle(cornerRadius: TheaterTheme.controlRadius))
         }
         .buttonStyle(.plain)
-        .help("选择或切换人物参考底图")
-        .accessibilityLabel("选择人物参考底图，当前：\(viewModel.activeReferenceImageName)")
+        .help("切换人物底图")
+        .accessibilityLabel("选择人物底图，当前：\(viewModel.activeReferenceImageName)")
         .popover(isPresented: $showPortraitPopover, arrowEdge: .bottom) {
             portraitPopoverContent
         }
@@ -201,10 +222,10 @@ struct StudioView: View {
     private var portraitPopoverContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("选择人物参考底图")
+                Text("人物底图")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Button("管理底图库") {
+                Button("管理") {
                     showPortraitPopover = false
                     viewModel.selectedSection = .presets
                 }
@@ -226,7 +247,7 @@ struct StudioView: View {
                         Image(systemName: "nosign")
                             .font(.system(size: 13))
                             .foregroundStyle(TheaterTheme.textSecondary)
-                        Text("不使用人物底图（纯文生图）")
+                        Text("无底图")
                             .font(.system(size: 13))
                             .foregroundStyle(TheaterTheme.textPrimary)
                         Spacer()
@@ -275,7 +296,7 @@ struct StudioView: View {
             Divider().overlay(TheaterTheme.border)
 
             HStack {
-                Button("选择本地照片...") {
+                Button("本地照片...") {
                     showPortraitPopover = false
                     showFileImporter = true
                 }
@@ -291,7 +312,7 @@ struct StudioView: View {
             }
         }
         .padding(14)
-        .frame(width: 300)
+        .frame(width: 280)
         .background(TheaterTheme.surface)
     }
 
@@ -305,7 +326,7 @@ struct StudioView: View {
                     .foregroundStyle(TheaterTheme.accent)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(viewModel.autoChain3x4 ? "预设 · 连跑 3:4" : "风格预设")
+                    Text("风格")
                         .font(.system(size: 11, weight: .semibold))
                         .tracking(TheaterTheme.labelTracking)
                         .foregroundStyle(TheaterTheme.textDim)
@@ -313,7 +334,7 @@ struct StudioView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(TheaterTheme.textPrimary)
                         .lineLimit(1)
-                        .frame(maxWidth: 128, alignment: .leading)
+                        .frame(maxWidth: 118, alignment: .leading)
                 }
 
                 Image(systemName: "chevron.down")
@@ -330,15 +351,15 @@ struct StudioView: View {
             .contentShape(RoundedRectangle(cornerRadius: TheaterTheme.controlRadius))
         }
         .buttonStyle(.plain)
-        .help("切换提示词预设与连跑 3:4 设置")
+        .help("切换提示词预设")
         .accessibilityLabel("选择风格预设，当前：\(viewModel.activePromptPreset.name)")
         .popover(isPresented: $showPresetPopover, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("提示词与流程")
+                    Text("风格预设")
                         .font(.system(size: 13, weight: .semibold))
                     Spacer()
-                    Button("编辑预设") {
+                    Button("编辑") {
                         showPresetPopover = false
                         viewModel.selectedSection = .presets
                     }
@@ -372,44 +393,14 @@ struct StudioView: View {
                         }
                     }
                 }
-
-                Divider().overlay(TheaterTheme.border)
-
-                Toggle("4:3 完成后自动连跑 3:4", isOn: $viewModel.autoChain3x4)
-                    .toggleStyle(TheaterSwitchToggleStyle())
-                    .font(.system(size: 13))
             }
             .padding(14)
-            .frame(width: 290)
+            .frame(width: 270)
             .background(TheaterTheme.surface)
         }
     }
 
-    // MARK: - Inline Split Title Slot (Fixed Height to Prevent Stage Jump)
-
-    private var inlineTitleSlot: some View {
-        ZStack {
-            if showInlineTitleEditor {
-                inlineTitleBar
-                    .transition(.opacity)
-            } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 11))
-                        .foregroundStyle(TheaterTheme.textDim)
-                    Text("生成封面后可在此微调主副标题并快速重抽 4:3，或将人像照片直接拖入上方命令栏临时替换底图。")
-                        .font(.system(size: 11, weight: .medium))
-                        .tracking(TheaterTheme.labelTracking)
-                        .foregroundStyle(TheaterTheme.textDim)
-                    Spacer()
-                }
-                .padding(.horizontal, 4)
-                .transition(.opacity)
-            }
-        }
-        .frame(height: 36)
-        .animation(.easeOut(duration: 0.2), value: showInlineTitleEditor)
-    }
+    // MARK: - Inline Title Bar
 
     private var inlineTitleBar: some View {
         HStack(spacing: 10) {
@@ -421,7 +412,7 @@ struct StudioView: View {
                 TextField(
                     "",
                     text: $viewModel.editableMainTitle,
-                    prompt: Text("输入或微调主标题...").foregroundStyle(TheaterTheme.textDim)
+                    prompt: Text("主标题").foregroundStyle(TheaterTheme.textDim)
                 )
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, weight: .semibold))
@@ -443,7 +434,7 @@ struct StudioView: View {
                 TextField(
                     "",
                     text: $viewModel.editableSubTitle,
-                    prompt: Text("输入或微调副标题（可选）...").foregroundStyle(TheaterTheme.textDim)
+                    prompt: Text("副标题").foregroundStyle(TheaterTheme.textDim)
                 )
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
@@ -458,15 +449,14 @@ struct StudioView: View {
             )
 
             Button {
-                viewModel.reroll4x3WithCurrentTitles()
+                viewModel.rerollMasterWithCurrentTitles()
             } label: {
-                Label("用当前标题重抽 4:3", systemImage: "arrow.clockwise")
+                Label("重抽 \(masterRatioLabel)", systemImage: "arrow.clockwise")
             }
             .buttonStyle(TheaterGhostButtonStyle(height: 36))
-            .disabled(viewModel.isBusy)
+            .disabled(viewModel.isMasterGenerating)
 
-            if let rec = viewModel.currentRecord,
-               (viewModel.preview4x3Image != nil || viewModel.preview3x4Image != nil) {
+            if let rec = viewModel.currentRecord, viewModel.hasAnyGeneratedImage {
                 Button {
                     viewModel.revealInFinder(record: rec)
                 } label: {
@@ -477,117 +467,198 @@ struct StudioView: View {
                 .accessibilityLabel("在 Finder 中查看")
 
                 Button {
-                    viewModel.exportPair(record: rec)
+                    viewModel.exportRecordImages(record: rec)
                 } label: {
-                    Label("一键导出双图", systemImage: "square.and.arrow.up")
+                    Label("导出全部", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(TheaterGhostButtonStyle(highlighted: true, height: 36))
             }
         }
+        .frame(height: 36)
     }
 
-    // MARK: - Center Dual-Poster Stage
+    // MARK: - Multi-Ratio Horizontal Gallery Stage
 
     private var posterFocusStage: some View {
         GeometryReader { geo in
-            let availHeight = max(260, geo.size.height - 76)
-            let maxWidthHeightCap = max(260, (geo.size.width - 120) * (12.0 / 25.0))
-            let frameH = min(520, availHeight, maxWidthHeightCap)
-            let w43 = frameH * (4.0 / 3.0)
-            let w34 = frameH * (3.0 / 4.0)
+            let availHeight = max(250, geo.size.height - 86)
+            let baseHeight = min(480, availHeight)
+            let spacing: CGFloat = 24
+            let addCardW = max(92, baseHeight * 0.28)
+            let rawTotalWidth = viewModel.canvasSlots.reduce(CGFloat(0)) { partial, slot in
+                partial + baseHeight * slot.aspectRatio.numericRatio
+            } + addCardW + CGFloat(viewModel.canvasSlots.count) * spacing
 
-            HStack(alignment: .center, spacing: 36) {
-                posterFrame(
-                    aspect: .ratio4x3,
-                    label: "4:3 横版母版",
-                    dimension: viewModel.settings.imageGen.size4x3,
-                    width: w43,
-                    height: frameH,
-                    image: viewModel.preview4x3Image,
-                    isLoading: viewModel.phase == .splittingTitle || viewModel.phase == .generating4x3,
-                    accentColor: TheaterTheme.accent,
-                    emptyHint: "输入视频主题后点击「生成 4:3 · \(tierTag)」"
-                ) {
-                    if let rec = viewModel.currentRecord, viewModel.preview4x3Image != nil {
-                        Button {
-                            viewModel.generate3x4FromCurrent()
-                        } label: {
-                            Label("基于此图生成 3:4", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                        .buttonStyle(TheaterPrimaryButtonStyle(height: 36))
-                        .disabled(viewModel.isBusy)
+            let availWidth = max(400, geo.size.width - 56)
+            let fitScale = rawTotalWidth > availWidth
+                ? max(0.76, availWidth / rawTotalWidth)
+                : 1.0
+            let frameH = max(240, baseHeight * fitScale)
+            let effectiveAddW = max(84, frameH * 0.26)
 
-                        Button {
-                            viewModel.saveSingleImage(record: rec, is3x4: false)
-                        } label: {
-                            Label("另存为", systemImage: "square.and.arrow.down")
+            ScrollViewReader { scrollProxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    ZStack(alignment: .leading) {
+                        HStack(alignment: .center, spacing: spacing) {
+                            ForEach(Array(viewModel.canvasSlots.enumerated()), id: \.element.id) { index, slot in
+                                slotCard(slot: slot, index: index, height: frameH)
+                                    .id(slot.id)
+                                    .transition(
+                                        .asymmetric(
+                                            insertion: .scale(scale: 0.88, anchor: .leading).combined(with: .opacity),
+                                            removal: .scale(scale: 0.85, anchor: .center).combined(with: .opacity)
+                                        )
+                                    )
+                            }
+
+                            addSlotGhostCard(width: effectiveAddW, height: frameH, scrollProxy: scrollProxy)
+                                .id("add-slot-ghost")
                         }
-                        .buttonStyle(TheaterGhostButtonStyle(height: 36))
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 12)
+                        .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .center)
+                        .coordinateSpace(name: "stageTrack")
+                        .onPreferenceChange(SlotFramePreferenceKey.self) { frames in
+                            slotFrames = frames
+                        }
+
+                        if let wave = viewModel.activeSweepWave, sweepOpacity > 0.01 {
+                            sweepBeamLayer(wave: wave, height: frameH)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .animation(TheaterTheme.morphSpring, value: viewModel.canvasSlots.map(\.id))
+                    .animation(TheaterTheme.morphSpring, value: viewModel.canvasSlots.map(\.aspectRatio))
+                }
+                .onChange(of: pendingScrollSlotId) { _, targetId in
+                    guard let targetId else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                        withAnimation(TheaterTheme.morphSpring) {
+                            scrollProxy.scrollTo("add-slot-ghost", anchor: .trailing)
+                        }
+                        if targetId == pendingScrollSlotId {
+                            pendingScrollSlotId = nil
+                        }
                     }
                 }
-
-                posterFrame(
-                    aspect: .ratio3x4,
-                    label: "3:4 竖版延展",
-                    dimension: viewModel.settings.imageGen.size3x4,
-                    width: w34,
-                    height: frameH,
-                    image: viewModel.preview3x4Image,
-                    isLoading: viewModel.phase == .generating3x4,
-                    accentColor: TheaterTheme.secondaryAccent,
-                    emptyHint: viewModel.preview4x3Image == nil ? "基于 4:3 无损延展为竖版" : "点击左侧「基于此图生成 3:4」"
-                ) {
-                    if let rec = viewModel.currentRecord, viewModel.preview3x4Image != nil {
-                        Button {
-                            viewModel.generate3x4FromCurrent()
-                        } label: {
-                            Label("重抽 3:4", systemImage: "arrow.clockwise")
+                .onChange(of: viewModel.activeSweepWave?.id) { _, newWaveId in
+                    guard let wave = viewModel.activeSweepWave, wave.id == newWaveId else { return }
+                    sweepProgress = 0
+                    sweepOpacity = 1
+                    let duration = wave.isSingleTarget ? 0.36 : 0.56
+                    withAnimation(.easeInOut(duration: duration)) {
+                        sweepProgress = 1.0
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.08) {
+                        guard viewModel.activeSweepWave?.id == newWaveId || viewModel.activeSweepWave == nil else { return }
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            sweepOpacity = 0
                         }
-                        .buttonStyle(TheaterGhostButtonStyle(height: 36))
-                        .disabled(viewModel.isBusy)
-
-                        Button {
-                            viewModel.saveSingleImage(record: rec, is3x4: true)
-                        } label: {
-                            Label("另存为", systemImage: "square.and.arrow.down")
-                        }
-                        .buttonStyle(TheaterGhostButtonStyle(height: 36))
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func posterFrame<Actions: View>(
-        aspect: PosterAspect,
-        label: String,
-        dimension: String,
-        width: CGFloat,
-        height: CGFloat,
-        image: NSImage?,
-        isLoading: Bool,
-        accentColor: Color,
-        emptyHint: String,
-        @ViewBuilder actions: () -> Actions
-    ) -> some View {
-        let isHovered = hoveredTile == aspect
-        let hasImage = image != nil
-        let formattedDim = ImageResolutionCatalog.formattedDimension(dimension)
+    @ViewBuilder
+    private func sweepBeamLayer(wave: SweepWaveEvent, height: CGFloat) -> some View {
+        if let master = viewModel.masterSlot,
+           let masterRect = slotFrames[master.id] {
+            let targetRects = wave.targetSlotIds.compactMap { slotFrames[$0] }
+            if let lastRect = targetRects.max(by: { $0.maxX < $1.maxX }) {
+                let startX = masterRect.maxX - 18
+                let endX = lastRect.maxX + 12
+                let beamX = startX + (endX - startX) * sweepProgress
+                let beamHeight = height + 44
+                let centerY = masterRect.midY
+
+                ZStack {
+                    // Luminous sweeping energy wave
+                    LinearGradient(
+                        colors: [
+                            Color.clear,
+                            TheaterTheme.accent.opacity(0.22),
+                            TheaterTheme.secondaryAccent.opacity(0.75),
+                            Color.white.opacity(0.9),
+                            TheaterTheme.secondaryAccent.opacity(0.35),
+                            Color.clear
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 96, height: beamHeight)
+                    .blur(radius: 10)
+                    .position(x: beamX, y: centerY)
+                    .opacity(sweepOpacity)
+
+                    // Crisp leading ray line
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(
+                            LinearGradient(
+                                colors: [.clear, TheaterTheme.accent, .white, TheaterTheme.secondaryAccent, .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .frame(width: 3, height: beamHeight)
+                        .shadow(color: TheaterTheme.secondaryAccent.opacity(0.9), radius: 14)
+                        .position(x: beamX, y: centerY)
+                        .opacity(sweepOpacity)
+                }
+            }
+        }
+    }
+
+    private func slotCard(slot: CanvasSlot, index: Int, height: CGFloat) -> some View {
+        let isMaster = index == 0
+        let width = height * slot.aspectRatio.numericRatio
+        let image = viewModel.slotImages[slot.id]
+        let isGenerating = viewModel.generatingSlotIds.contains(slot.id)
+        let isSweeping = viewModel.sweepingSlotIds.contains(slot.id)
+        let isBusy = isGenerating || isSweeping
+        let isHovered = hoveredSlotId == slot.id
+        let accentColor = isMaster ? TheaterTheme.accent : TheaterTheme.secondaryAccent
+        let pixelString = slot.pixelSize ?? viewModel.pixelSize(for: slot.aspectRatio)
+        let formattedDim = ImageResolutionCatalog.formattedDimension(pixelString)
+        let heroId = "studio-\(slot.id.uuidString)"
+        let canClickToGenerate = !isMaster && image == nil && viewModel.hasMasterImage && !isBusy
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(label)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(hasImage ? TheaterTheme.textPrimary : TheaterTheme.textSecondary)
-                Spacer()
+            // Top bar: Ratio dropdown pill + dimension + hover delete
+            HStack(spacing: 8) {
+                ratioSelectorButton(slot: slot, isMaster: isMaster, isBusy: isBusy, accentColor: accentColor)
+
+                Spacer(minLength: 4)
+
                 Text(formattedDim)
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .tracking(TheaterTheme.labelTracking)
-                    .foregroundStyle(hasImage ? accentColor : TheaterTheme.textDim)
+                    .foregroundStyle(image != nil ? accentColor : TheaterTheme.textDim)
+                    .lineLimit(1)
+
+                if viewModel.canvasSlots.count > 1 && !isBusy {
+                    Button {
+                        withAnimation(TheaterTheme.morphSpring) {
+                            viewModel.removeCanvasSlot(id: slot.id)
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(TheaterTheme.textSecondary)
+                            .frame(width: 22, height: 22)
+                            .background(TheaterTheme.surfaceElevated, in: Circle())
+                            .overlay(Circle().stroke(TheaterTheme.border, lineWidth: 1))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(isHovered ? 1.0 : 0.55)
+                    .help("移除此画幅")
+                    .accessibilityLabel("移除 \(slot.aspectRatio.label) 画幅")
+                }
             }
             .frame(width: width)
 
+            // Proportional Poster Surface
             ZStack {
                 RoundedRectangle(cornerRadius: TheaterTheme.controlRadius)
                     .fill(TheaterTheme.surface)
@@ -598,74 +669,374 @@ struct StudioView: View {
                         .scaledToFill()
                         .frame(width: width, height: height)
                         .clipShape(RoundedRectangle(cornerRadius: TheaterTheme.controlRadius))
+                        .matchedGeometryEffect(
+                            id: heroId,
+                            in: heroNamespace,
+                            isSource: viewModel.lightboxPayload?.id != heroId
+                        )
+                        .opacity(viewModel.lightboxPayload?.id == heroId ? 0 : 1)
+                        .contentShape(RoundedRectangle(cornerRadius: TheaterTheme.controlRadius))
                         .onTapGesture {
-                            guard !isLoading else { return }
-                            lightboxItem = LightboxPayload(title: "\(label) · \(formattedDim)", image: image)
+                            guard !isBusy else { return }
+                            withAnimation(TheaterTheme.heroSpring) {
+                                viewModel.lightboxPayload = HeroLightboxPayload(
+                                    id: heroId,
+                                    title: slot.aspectRatio.label,
+                                    subtitle: formattedDim,
+                                    image: image
+                                )
+                            }
                         }
-                        .help("点击全屏放大查看")
-                        .accessibilityLabel("\(label)，点击全屏放大查看")
-                        .accessibilityAddTraits(.isButton)
 
-                    if isLoading {
+                    if isBusy {
                         RoundedRectangle(cornerRadius: TheaterTheme.controlRadius)
                             .fill(TheaterTheme.bg.opacity(0.68))
-                        loadingOverlay(accentColor: accentColor)
+                        slotLoadingView(aspect: slot.aspectRatio, accentColor: accentColor)
+                    } else {
+                        // Top-right floating icon actions on hover
+                        VStack {
+                            HStack {
+                                Spacer()
+                                HStack(spacing: 6) {
+                                    slotIconAction("arrow.clockwise", help: "重新生成") {
+                                        viewModel.generateExtension(for: slot.id)
+                                    }
+                                    if let rec = viewModel.currentRecord {
+                                        slotIconAction("square.and.arrow.down", help: "另存为") {
+                                            viewModel.saveSingleSlotImage(record: rec, slot: slot)
+                                        }
+                                    }
+                                }
+                                .padding(8)
+                                .opacity(isHovered ? 1 : 0)
+                                .scaleEffect(isHovered ? 1 : 0.92)
+                                .animation(TheaterTheme.quickSpring, value: isHovered)
+                            }
+                            Spacer()
+
+                            // On Master card: "继续生成其他" sweep trigger pill
+                            if isMaster && viewModel.canvasSlots.count > 1 && !viewModel.isMasterGenerating {
+                                HStack {
+                                    Spacer()
+                                    sweepAllTriggerButton
+                                }
+                                .padding(10)
+                            }
+                        }
                     }
-                } else if isLoading {
-                    loadingOverlay(accentColor: accentColor)
+                } else if isBusy {
+                    slotLoadingView(aspect: slot.aspectRatio, accentColor: accentColor)
                 } else {
-                    VStack(spacing: 8) {
-                        Image(systemName: aspect == .ratio4x3 ? "rectangle.ratio.4.to.3" : "rectangle.ratio.3.to.4")
-                            .font(.system(size: 28, weight: .light))
-                            .foregroundStyle(TheaterTheme.textDim)
-                        Text(emptyHint)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TheaterTheme.textDim)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 16)
-                    }
+                    emptySlotSurface(
+                        slot: slot,
+                        isMaster: isMaster,
+                        canClickToGenerate: canClickToGenerate,
+                        isHovered: isHovered,
+                        accentColor: accentColor
+                    )
                 }
             }
             .frame(width: width, height: height)
+            .background(
+                GeometryReader { g in
+                    Color.clear.preference(
+                        key: SlotFramePreferenceKey.self,
+                        value: [slot.id: g.frame(in: .named("stageTrack"))]
+                    )
+                }
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: TheaterTheme.controlRadius)
                     .stroke(
-                        (isHovered || isLoading)
-                            ? accentColor.opacity(isHovered ? 0.95 : 0.78)
-                            : TheaterTheme.border,
-                        lineWidth: (isHovered || isLoading) ? 1.5 : 1
+                        slotBorderColor(
+                            isHovered: isHovered,
+                            isBusy: isBusy,
+                            isSweeping: isSweeping,
+                            canClickToGenerate: canClickToGenerate,
+                            accentColor: accentColor
+                        ),
+                        lineWidth: (isHovered || isBusy || isSweeping) ? 1.75 : 1
                     )
             )
-            .shadow(color: hasImage ? .black.opacity(0.45) : .clear, radius: 18, y: 8)
-            .scaleEffect(isHovered && hasImage && !isLoading ? 1.012 : 1.0)
-            .animation(.easeOut(duration: 0.16), value: isHovered)
-            .animation(.easeOut(duration: 0.16), value: isLoading)
-            .onHover { hovering in
-                hoveredTile = hovering ? aspect : (hoveredTile == aspect ? nil : hoveredTile)
-            }
-
-            HStack(spacing: 8) {
-                actions()
-            }
-            .frame(width: width, height: 36, alignment: .leading)
+            .shadow(
+                color: isSweeping
+                    ? TheaterTheme.secondaryAccent.opacity(0.55)
+                    : (image != nil ? .black.opacity(0.45) : .clear),
+                radius: isSweeping ? 22 : 18,
+                y: isSweeping ? 0 : 8
+            )
+            .scaleEffect(isHovered && (image != nil || canClickToGenerate) && !isBusy ? 1.012 : (isSweeping ? 1.02 : 1.0))
+            .animation(TheaterTheme.quickSpring, value: isHovered)
+            .animation(TheaterTheme.quickSpring, value: isBusy)
+            .animation(TheaterTheme.quickSpring, value: isSweeping)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            hoveredSlotId = hovering ? slot.id : (hoveredSlotId == slot.id ? nil : hoveredSlotId)
         }
     }
 
-    private func loadingOverlay(accentColor: Color) -> some View {
-        VStack(spacing: 12) {
-            ProgressView()
-                .controlSize(.regular)
-                .tint(accentColor)
-            Text(viewModel.phase.displayText)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(TheaterTheme.textPrimary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(TheaterTheme.surfaceElevated.opacity(0.92), in: Capsule())
-                .overlay(Capsule().stroke(TheaterTheme.border, lineWidth: 1))
+    private func slotBorderColor(
+        isHovered: Bool,
+        isBusy: Bool,
+        isSweeping: Bool,
+        canClickToGenerate: Bool,
+        accentColor: Color
+    ) -> Color {
+        if isSweeping || isBusy {
+            return accentColor.opacity(0.95)
         }
-        .padding(16)
+        if isHovered {
+            return canClickToGenerate || !isBusy ? accentColor.opacity(0.92) : TheaterTheme.border
+        }
+        return TheaterTheme.border
+    }
+
+    private func emptySlotSurface(
+        slot: CanvasSlot,
+        isMaster: Bool,
+        canClickToGenerate: Bool,
+        isHovered: Bool,
+        accentColor: Color
+    ) -> some View {
+        ZStack {
+            VStack(spacing: 12) {
+                ZStack {
+                    AspectRatioGlyph(
+                        aspect: slot.aspectRatio,
+                        maxSide: 38,
+                        color: (canClickToGenerate && isHovered) ? accentColor : TheaterTheme.textDim.opacity(0.75),
+                        lineWidth: 1.5
+                    )
+
+                    if isMaster {
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(TheaterTheme.accent.opacity(0.85))
+                            .offset(y: -26)
+                    } else if canClickToGenerate {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(isHovered ? TheaterTheme.accentInk : TheaterTheme.secondaryAccent)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                Circle()
+                                    .fill(isHovered ? TheaterTheme.secondaryAccent : TheaterTheme.surfaceElevated)
+                            )
+                            .overlay(
+                                Circle()
+                                    .stroke(TheaterTheme.secondaryAccent.opacity(isHovered ? 1 : 0.5), lineWidth: 1)
+                            )
+                            .scaleEffect(isHovered ? 1.08 : 1.0)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(RoundedRectangle(cornerRadius: TheaterTheme.controlRadius))
+        .onTapGesture {
+            if isMaster {
+                if !viewModel.topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !viewModel.isMasterGenerating {
+                    viewModel.runMasterPipeline()
+                } else {
+                    focusedField = .topic
+                }
+            } else if canClickToGenerate {
+                viewModel.generateExtension(for: slot.id)
+            }
+        }
+        .help(isMaster ? "点击或按顶部按钮生成最左母版" : (canClickToGenerate ? "点击直接延展生成 \(slot.aspectRatio.label)" : "先生成左侧母版"))
+    }
+
+    private var sweepAllTriggerButton: some View {
+        let pendingCount = viewModel.pendingExtensionSlotIds.count
+        let labelText = pendingCount > 0 ? "继续生成其他 (\(pendingCount))" : "重新延展全部"
+
+        return Button {
+            viewModel.generateRemainingExtensions()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "wand.and.rays")
+                    .font(.system(size: 12, weight: .bold))
+                Text(labelText)
+                    .font(.system(size: 12, weight: .bold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(TheaterTheme.accentInk)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .background(
+                LinearGradient(
+                    colors: [TheaterTheme.accent, Color(hex: 0xFFD97D)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                ),
+                in: Capsule()
+            )
+            .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+        }
+        .buttonStyle(.plain)
+        .disabled(!viewModel.generatingSlotIds.isEmpty)
+        .opacity(viewModel.generatingSlotIds.isEmpty ? 1 : 0.55)
+    }
+
+    private func slotIconAction(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(TheaterTheme.textPrimary)
+                .frame(width: 30, height: 30)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private func ratioSelectorButton(
+        slot: CanvasSlot,
+        isMaster: Bool,
+        isBusy: Bool,
+        accentColor: Color
+    ) -> some View {
+        let isPopoverOpen = ratioPopoverSlotId == slot.id
+
+        return Button {
+            if !isBusy {
+                ratioPopoverSlotId = isPopoverOpen ? nil : slot.id
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: 5, height: 5)
+
+                AspectRatioGlyph(
+                    aspect: slot.aspectRatio,
+                    maxSide: 12,
+                    color: accentColor,
+                    lineWidth: 1.3
+                )
+
+                Text(slot.aspectRatio.label)
+                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                    .foregroundStyle(TheaterTheme.textPrimary)
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(TheaterTheme.textDim)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(TheaterTheme.surfaceElevated, in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(isPopoverOpen ? accentColor : TheaterTheme.border, lineWidth: 1)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+        .help(isMaster ? "最左母版比例（切换将重置此画幅）" : "选择画幅比例")
+        .popover(
+            isPresented: Binding(
+                get: { ratioPopoverSlotId == slot.id },
+                set: { if !$0 { ratioPopoverSlotId = nil } }
+            ),
+            arrowEdge: .bottom
+        ) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(CoverAspectRatio.allCases) { ratio in
+                    let isSelected = slot.aspectRatio == ratio
+                    let sizeLabel = ImageResolutionCatalog.formattedDimension(viewModel.pixelSize(for: ratio))
+                    PopoverRowButton(isSelected: isSelected) {
+                        ratioPopoverSlotId = nil
+                        withAnimation(TheaterTheme.morphSpring) {
+                            viewModel.updateSlotAspectRatio(id: slot.id, to: ratio)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            AspectRatioGlyph(
+                                aspect: ratio,
+                                maxSide: 14,
+                                color: isSelected ? accentColor : TheaterTheme.textSecondary,
+                                lineWidth: 1.35
+                            )
+                            Text(ratio.label)
+                                .font(.system(size: 13, weight: isSelected ? .bold : .medium).monospacedDigit())
+                                .foregroundStyle(TheaterTheme.textPrimary)
+                                .frame(width: 36, alignment: .leading)
+                            Text(sizeLabel)
+                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .foregroundStyle(TheaterTheme.textDim)
+                            Spacer()
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(accentColor)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(8)
+            .frame(width: 224)
+            .background(TheaterTheme.surface)
+        }
+    }
+
+    private func slotLoadingView(aspect: CoverAspectRatio, accentColor: Color) -> some View {
+        VStack(spacing: 12) {
+            ZStack {
+                AspectRatioGlyph(aspect: aspect, maxSide: 32, color: accentColor.opacity(0.45), lineWidth: 1.4)
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(accentColor)
+            }
+        }
+    }
+
+    private func addSlotGhostCard(width: CGFloat, height: CGFloat, scrollProxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Color.clear.frame(width: width, height: 26)
+
+            Button {
+                let added = withAnimation(TheaterTheme.morphSpring) {
+                    viewModel.addCanvasSlot()
+                }
+                pendingScrollSlotId = added.id
+            } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: TheaterTheme.controlRadius)
+                        .fill(hoveredAddSlot ? TheaterTheme.surfaceElevated.opacity(0.65) : TheaterTheme.surface.opacity(0.45))
+
+                    RoundedRectangle(cornerRadius: TheaterTheme.controlRadius)
+                        .strokeBorder(
+                            hoveredAddSlot ? TheaterTheme.accent.opacity(0.85) : TheaterTheme.border,
+                            style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])
+                        )
+
+                    VStack(spacing: 10) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 24, weight: .light))
+                            .foregroundStyle(hoveredAddSlot ? TheaterTheme.accent : TheaterTheme.textSecondary)
+                            .scaleEffect(hoveredAddSlot ? 1.12 : 1.0)
+                    }
+                }
+                .frame(width: width, height: height)
+                .contentShape(RoundedRectangle(cornerRadius: TheaterTheme.controlRadius))
+            }
+            .buttonStyle(.plain)
+            .scaleEffect(hoveredAddSlot ? 1.015 : 1.0)
+            .animation(TheaterTheme.quickSpring, value: hoveredAddSlot)
+            .onHover { hovering in
+                hoveredAddSlot = hovering
+            }
+            .help("添加新画幅槽位")
+            .accessibilityLabel("添加新画幅槽位")
+        }
     }
 
     // MARK: - Bottom Horizontal Filmstrip
@@ -698,7 +1069,7 @@ struct StudioView: View {
                             Button {
                                 let targetIdx = max(0, filmstripScrollIndex - 3)
                                 filmstripScrollIndex = targetIdx
-                                withAnimation(.easeOut(duration: 0.25)) {
+                                withAnimation(TheaterTheme.morphSpring) {
                                     proxy.scrollTo(visibleRecords[targetIdx].id, anchor: .leading)
                                 }
                             } label: {
@@ -709,13 +1080,13 @@ struct StudioView: View {
                             }
                             .buttonStyle(TheaterGhostButtonStyle(height: 24))
                             .disabled(filmstripScrollIndex <= 0)
-                            .help("向左滚动胶片条")
+                            .help("向左滚动")
                             .accessibilityLabel("向左滚动胶片条")
 
                             Button {
                                 let targetIdx = min(visibleRecords.count - 1, filmstripScrollIndex + 3)
                                 filmstripScrollIndex = targetIdx
-                                withAnimation(.easeOut(duration: 0.25)) {
+                                withAnimation(TheaterTheme.morphSpring) {
                                     proxy.scrollTo(visibleRecords[targetIdx].id, anchor: .trailing)
                                 }
                             } label: {
@@ -726,17 +1097,19 @@ struct StudioView: View {
                             }
                             .buttonStyle(TheaterGhostButtonStyle(height: 24))
                             .disabled(filmstripScrollIndex >= visibleRecords.count - 1)
-                            .help("向右滚动胶片条")
+                            .help("向右滚动")
                             .accessibilityLabel("向右滚动胶片条")
                         }
                     }
 
                     if !viewModel.history.isEmpty {
                         Button {
-                            viewModel.selectedSection = .history
+                            withAnimation(TheaterTheme.morphSpring) {
+                                viewModel.selectedSection = .history
+                            }
                         } label: {
                             HStack(spacing: 4) {
-                                Text("查看全部档案")
+                                Text("全部档案")
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 11))
                             }
@@ -750,17 +1123,8 @@ struct StudioView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 4)
 
-                if visibleRecords.isEmpty {
-                    HStack {
-                        Text("生成后的封面会自动归档到此处胶片条，随时点击切换对比。")
-                            .font(.system(size: 13))
-                            .foregroundStyle(TheaterTheme.textDim)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: true) {
+                if !visibleRecords.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 14) {
                             ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { idx, record in
                                 filmstripTile(record, index: idx)
@@ -770,6 +1134,8 @@ struct StudioView: View {
                         .padding(.horizontal, 24)
                         .padding(.bottom, 14)
                     }
+                } else {
+                    Color.clear.frame(height: 12)
                 }
             }
             .background(TheaterTheme.bg)
@@ -779,15 +1145,12 @@ struct StudioView: View {
     private func filmstripTile(_ record: GenerationRecord, index: Int) -> some View {
         let isActive = viewModel.currentRecord?.id == record.id
         let isHovered = hoveredFilmstripId == record.id
-        let thumbURL = StorageService.shared.historyImageURL(recordId: record.id, filename: record.image4x3Filename)
-        let ratioTags: [String] = [
-            record.image4x3Filename != nil ? "4:3" : nil,
-            record.image3x4Filename != nil ? "3:4" : nil
-        ].compactMap { $0 }
+        let thumbURL = StorageService.shared.historyImageURL(recordId: record.id, filename: record.primaryPreviewFilename)
+        let ratioTags = record.generatedRatioLabels
 
         return Button {
             filmstripScrollIndex = index
-            withAnimation(.easeOut(duration: 0.18)) {
+            withAnimation(TheaterTheme.morphSpring) {
                 viewModel.loadRecordIntoStudio(record)
             }
         } label: {
@@ -796,11 +1159,11 @@ struct StudioView: View {
                     Image(nsImage: img)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 152, height: 114)
+                        .frame(width: 152, height: 102)
                         .clipped()
                 } else {
                     TheaterTheme.surface
-                        .frame(width: 152, height: 114)
+                        .frame(width: 152, height: 102)
                         .overlay(Image(systemName: "photo").foregroundStyle(TheaterTheme.textDim))
                 }
 
@@ -818,26 +1181,30 @@ struct StudioView: View {
                         .lineLimit(1)
                     if !ratioTags.isEmpty {
                         Text(ratioTags.joined(separator: " · "))
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
                             .tracking(TheaterTheme.labelTracking)
                             .foregroundStyle(isActive ? TheaterTheme.accent : TheaterTheme.textSecondary)
+                            .lineLimit(1)
                     }
                 }
                 .padding(8)
             }
-            .frame(width: 152, height: 114)
+            .frame(width: 152, height: 102)
             .clipShape(RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
-            .overlay(
-                RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
-                    .stroke(
-                        isActive ? TheaterTheme.accent : (isHovered ? TheaterTheme.textSecondary : TheaterTheme.border),
-                        lineWidth: isActive ? 1.5 : 1
-                    )
-            )
+            .overlay {
+                if isActive {
+                    RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
+                        .stroke(TheaterTheme.accent, lineWidth: 1.75)
+                        .matchedGeometryEffect(id: "filmstripActiveRing", in: filmstripNamespace)
+                } else {
+                    RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
+                        .stroke(isHovered ? TheaterTheme.textSecondary : TheaterTheme.border, lineWidth: 1)
+                }
+            }
             .scaleEffect(isHovered ? 1.03 : 1.0)
             .opacity(viewModel.currentRecord == nil || isActive || isHovered ? 1.0 : 0.72)
-            .animation(.easeOut(duration: 0.15), value: isHovered)
-            .animation(.easeOut(duration: 0.18), value: isActive)
+            .animation(TheaterTheme.quickSpring, value: isHovered)
+            .animation(TheaterTheme.quickSpring, value: isActive)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -846,7 +1213,7 @@ struct StudioView: View {
     }
 
     private var tierTag: String {
-        ImageResolutionCatalog.tierLabel(for: viewModel.settings.imageGen.size4x3)
+        viewModel.settings.imageGen.resolutionTier.label
     }
 
     private func handleImageDrop(providers: [NSItemProvider]) -> Bool {
@@ -861,60 +1228,5 @@ struct StudioView: View {
             }
         }
         return true
-    }
-}
-
-private struct LightboxPayload: Identifiable {
-    let id = UUID()
-    let title: String
-    let image: NSImage
-}
-
-private struct LightboxView: View {
-    let title: String
-    let image: NSImage
-    @Environment(\.dismiss) private var dismiss
-
-    private var preferredFrame: CGSize {
-        let imgW = max(image.size.width, 1)
-        let imgH = max(image.size.height, 1)
-        let ratio = imgW / imgH
-        let maxW: CGFloat = 920
-        let maxH: CGFloat = 680
-        if ratio >= 1 {
-            let w = min(maxW, maxH * ratio)
-            let h = w / ratio
-            return CGSize(width: max(w, 600), height: max(h, 460))
-        } else {
-            let h = maxH
-            let w = h * ratio
-            return CGSize(width: max(w, 480), height: max(h, 580))
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(TheaterTheme.textPrimary)
-                Spacer()
-                Button("关闭") { dismiss() }
-                    .buttonStyle(TheaterGhostButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-            .background(TheaterTheme.surface)
-
-            Divider().overlay(TheaterTheme.border)
-
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFit()
-                .padding(24)
-                .frame(width: preferredFrame.width, height: preferredFrame.height)
-                .background(TheaterTheme.bg)
-        }
     }
 }

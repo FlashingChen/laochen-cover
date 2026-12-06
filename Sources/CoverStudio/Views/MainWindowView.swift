@@ -2,8 +2,11 @@ import SwiftUI
 
 struct MainWindowView: View {
     @Bindable var viewModel: StudioViewModel
+    @Namespace private var navNamespace
+    @Namespace private var heroNamespace
     @State private var hoveredSection: SidebarSection?
     @State private var pendingSection: SidebarSection?
+    @State private var movingForward: Bool = true
 
     private enum BadgeState {
         case ready
@@ -46,21 +49,20 @@ struct MainWindowView: View {
                 Group {
                     switch viewModel.selectedSection {
                     case .studio:
-                        StudioView(viewModel: viewModel)
+                        StudioView(viewModel: viewModel, heroNamespace: heroNamespace)
                     case .presets:
                         PresetsView(viewModel: viewModel)
                     case .history:
-                        HistoryView(viewModel: viewModel)
+                        HistoryView(viewModel: viewModel, heroNamespace: heroNamespace)
                     case .settings:
                         SettingsView(viewModel: viewModel)
                     }
                 }
                 .id(viewModel.selectedSection)
-                .transition(.opacity)
+                .transition(.push(from: movingForward ? .trailing : .leading))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .animation(.easeOut(duration: 0.16), value: viewModel.errorMessage)
-            .animation(.easeOut(duration: 0.16), value: viewModel.selectedSection)
+            .animation(TheaterTheme.quickSpring, value: viewModel.errorMessage)
 
             if let toast = viewModel.toast {
                 HStack(spacing: 8) {
@@ -71,7 +73,7 @@ struct MainWindowView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(TheaterTheme.textPrimary)
                     Button {
-                        withAnimation(.easeOut(duration: 0.16)) {
+                        withAnimation(TheaterTheme.quickSpring) {
                             viewModel.clearToast()
                         }
                     } label: {
@@ -96,15 +98,29 @@ struct MainWindowView: View {
                 .task(id: toast.id) {
                     try? await Task.sleep(for: .seconds(3))
                     if !Task.isCancelled && viewModel.toast?.id == toast.id {
-                        withAnimation(.easeOut(duration: 0.2)) {
+                        withAnimation(TheaterTheme.quickSpring) {
                             viewModel.clearToast()
                         }
                     }
                 }
             }
+
+            if let payload = viewModel.lightboxPayload {
+                heroLightboxOverlay(payload)
+                    .zIndex(100)
+            }
         }
-        .animation(.easeOut(duration: 0.18), value: viewModel.toast?.id)
+        .animation(TheaterTheme.quickSpring, value: viewModel.toast?.id)
         .foregroundStyle(TheaterTheme.textPrimary)
+        .onKeyPress(.escape) {
+            if viewModel.lightboxPayload != nil {
+                withAnimation(TheaterTheme.heroSpring) {
+                    viewModel.lightboxPayload = nil
+                }
+                return .handled
+            }
+            return .ignored
+        }
         .confirmationDialog(
             "提示词预设尚未保存",
             isPresented: Binding(
@@ -116,18 +132,14 @@ struct MainWindowView: View {
             Button("保存并切换") {
                 viewModel.commitPromptDraft()
                 if let target = pendingSection {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        viewModel.selectedSection = target
-                    }
+                    performSectionSwitch(target)
                 }
                 pendingSection = nil
             }
             Button("放弃修改", role: .destructive) {
                 viewModel.discardPromptDraft()
                 if let target = pendingSection {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        viewModel.selectedSection = target
-                    }
+                    performSectionSwitch(target)
                 }
                 pendingSection = nil
             }
@@ -139,14 +151,95 @@ struct MainWindowView: View {
         }
     }
 
+    private func heroLightboxOverlay(_ payload: HeroLightboxPayload) -> some View {
+        GeometryReader { geo in
+            let maxW = max(460, geo.size.width - 140)
+            let maxH = max(360, geo.size.height - 140)
+            let imgW = max(payload.image.size.width, 1)
+            let imgH = max(payload.image.size.height, 1)
+            let ratio = imgW / imgH
+            let targetH = min(maxH, maxW / ratio)
+            let targetW = targetH * ratio
+
+            ZStack {
+                Color.black.opacity(0.86)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                    .onTapGesture {
+                        withAnimation(TheaterTheme.heroSpring) {
+                            viewModel.lightboxPayload = nil
+                        }
+                    }
+
+                VStack(spacing: 14) {
+                    HStack(spacing: 12) {
+                        Text(payload.title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(TheaterTheme.textPrimary)
+                        if !payload.subtitle.isEmpty {
+                            Text(payload.subtitle)
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .tracking(TheaterTheme.labelTracking)
+                                .foregroundStyle(TheaterTheme.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(TheaterTheme.surfaceElevated, in: Capsule())
+                        }
+                        Spacer()
+                        Button {
+                            withAnimation(TheaterTheme.heroSpring) {
+                                viewModel.lightboxPayload = nil
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(TheaterTheme.textPrimary)
+                                .frame(width: 30, height: 30)
+                                .background(TheaterTheme.surfaceElevated, in: Circle())
+                                .overlay(Circle().stroke(TheaterTheme.border, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help("关闭放大视图 (Esc)")
+                    }
+                    .frame(width: max(targetW, 280))
+
+                    Image(nsImage: payload.image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: targetW, height: targetH)
+                        .clipShape(RoundedRectangle(cornerRadius: TheaterTheme.cardRadius))
+                        .matchedGeometryEffect(id: payload.id, in: heroNamespace, isSource: true)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: TheaterTheme.cardRadius)
+                                .stroke(TheaterTheme.border.opacity(0.9), lineWidth: 1)
+                        )
+                        .shadow(color: .black.opacity(0.65), radius: 32, y: 14)
+                        .onTapGesture {
+                            withAnimation(TheaterTheme.heroSpring) {
+                                viewModel.lightboxPayload = nil
+                            }
+                        }
+                }
+            }
+        }
+    }
+
     private func requestSectionSwitch(_ target: SidebarSection) {
         guard target != viewModel.selectedSection else { return }
         if viewModel.selectedSection == .presets && viewModel.hasUnsavedPromptDraft {
             pendingSection = target
         } else {
-            withAnimation(.easeOut(duration: 0.16)) {
-                viewModel.selectedSection = target
-            }
+            performSectionSwitch(target)
+        }
+    }
+
+    private func performSectionSwitch(_ target: SidebarSection) {
+        let cases = SidebarSection.allCases
+        let oldIdx = cases.firstIndex(of: viewModel.selectedSection) ?? 0
+        let newIdx = cases.firstIndex(of: target) ?? 0
+        movingForward = newIdx >= oldIdx
+        withAnimation(TheaterTheme.morphSpring) {
+            viewModel.selectedSection = target
         }
     }
 
@@ -167,7 +260,7 @@ struct MainWindowView: View {
                 .buttonStyle(TheaterGhostButtonStyle(highlighted: true))
             }
             Button {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(TheaterTheme.quickSpring) {
                     viewModel.errorMessage = nil
                 }
             } label: {
@@ -221,18 +314,20 @@ struct MainWindowView: View {
                         .foregroundStyle(isSelected ? TheaterTheme.textPrimary : TheaterTheme.textSecondary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
-                                .fill(
-                                    isSelected
-                                        ? TheaterTheme.surfaceElevated
-                                        : (isHovered ? TheaterTheme.surfaceHover.opacity(0.5) : Color.clear)
-                                )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
-                                .stroke(isSelected ? TheaterTheme.accent.opacity(0.85) : Color.clear, lineWidth: 1)
-                        )
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
+                                    .fill(TheaterTheme.surfaceElevated)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
+                                            .stroke(TheaterTheme.accent.opacity(0.85), lineWidth: 1)
+                                    )
+                                    .matchedGeometryEffect(id: "navActivePill", in: navNamespace)
+                            } else if isHovered {
+                                RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
+                                    .fill(TheaterTheme.surfaceHover.opacity(0.5))
+                            }
+                        }
                         .contentShape(RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
                     }
                     .buttonStyle(.plain)
@@ -283,7 +378,7 @@ struct MainWindowView: View {
     }
 
     private var resolutionTierLabel: String {
-        ImageResolutionCatalog.tierLabel(for: viewModel.settings.imageGen.size4x3)
+        viewModel.settings.imageGen.resolutionTier.label
     }
 
     private func statusBadge(label: String, state: BadgeState, helpText: String, action: @escaping () -> Void) -> some View {

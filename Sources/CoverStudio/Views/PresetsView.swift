@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct PresetsView: View {
     @Bindable var viewModel: StudioViewModel
+    @Namespace private var presetTabNamespace
     @State private var selectedTab: PresetTab = .images
     @State private var hoveredTab: PresetTab?
     @State private var pendingTab: PresetTab?
@@ -28,18 +29,20 @@ struct PresetsView: View {
                                 .foregroundStyle(active ? TheaterTheme.textPrimary : TheaterTheme.textSecondary)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
-                                        .fill(
-                                            active
-                                                ? TheaterTheme.surfaceElevated
-                                                : (hovered ? TheaterTheme.surfaceHover.opacity(0.5) : Color.clear)
-                                        )
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
-                                        .stroke(active ? TheaterTheme.accent.opacity(0.45) : Color.clear, lineWidth: 1)
-                                )
+                                .background {
+                                    if active {
+                                        RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
+                                            .fill(TheaterTheme.surfaceElevated)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
+                                                    .stroke(TheaterTheme.accent.opacity(0.45), lineWidth: 1)
+                                            )
+                                            .matchedGeometryEffect(id: "presetTabPill", in: presetTabNamespace)
+                                    } else if hovered {
+                                        RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
+                                            .fill(TheaterTheme.surfaceHover.opacity(0.5))
+                                    }
+                                }
                                 .contentShape(RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
                         }
                         .buttonStyle(.plain)
@@ -102,7 +105,9 @@ struct PresetsView: View {
         if selectedTab == .prompts && viewModel.hasUnsavedPromptDraft {
             pendingTab = target
         } else {
-            selectedTab = target
+            withAnimation(TheaterTheme.quickSpring) {
+                selectedTab = target
+            }
         }
     }
 }
@@ -352,8 +357,8 @@ private struct PromptPresetLibraryView: View {
     private enum EditorFocus: Hashable {
         case name
         case titleSplit
-        case prompt4x3
-        case prompt3x4
+        case promptMaster
+        case promptExtend
     }
 
     @Bindable var viewModel: StudioViewModel
@@ -513,23 +518,30 @@ private struct PromptPresetLibraryView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text("2. 4:3 横版封面提示词模板")
+                                Text("2. 最左母版封面提示词模板")
                                     .font(.system(size: 15, weight: .bold))
                                 Spacer()
                                 placeholderChip("{{topic}}")
                                 placeholderChip("{{main_title}}")
                                 placeholderChip("{{sub_title}}")
+                                placeholderChip("{{aspect_ratio}}")
                             }
-                            darkTextEditor(text: binding.prompt4x3Template, focusTarget: .prompt4x3, height: 150)
+                            darkTextEditor(text: binding.masterPromptTemplate, focusTarget: .promptMaster, height: 150)
                         }
 
-                        promptEditorSection(
-                            title: "3. 3:4 竖版延展提示词模板（以 4:3 生成结果为参考图）",
-                            subtitle: "保证人物、立体字与风格在 3:4 比例下不压缩、不裁切。",
-                            text: binding.prompt3x4Template,
-                            focusTarget: .prompt3x4,
-                            height: 125
-                        )
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("3. 右侧多比例延展提示词模板")
+                                    .font(.system(size: 15, weight: .bold))
+                                Spacer()
+                                placeholderChip("{{aspect_ratio}}")
+                                placeholderChip("{{source_ratio}}")
+                            }
+                            Text("以最左母版为参考图，自适应扩展至任意画幅比例。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(TheaterTheme.textSecondary)
+                            darkTextEditor(text: binding.extendPromptTemplate, focusTarget: .promptExtend, height: 125)
+                        }
                     }
                     .padding(24)
                 }

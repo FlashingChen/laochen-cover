@@ -3,6 +3,8 @@ import SwiftUI
 
 struct HistoryView: View {
     @Bindable var viewModel: StudioViewModel
+    let heroNamespace: Namespace.ID
+
     @FocusState private var isSearchFocused: Bool
     @State private var searchText = ""
     @State private var selectedRecordId: UUID?
@@ -103,16 +105,28 @@ struct HistoryView: View {
                                 let isSelected = selectedRecord?.id == record.id
                                 let isHovered = hoveredRecordId == record.id
                                 Button {
-                                    selectedRecordId = record.id
+                                    withAnimation(TheaterTheme.quickSpring) {
+                                        selectedRecordId = record.id
+                                    }
                                 } label: {
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(record.topic)
                                             .font(.system(size: 13, weight: .semibold))
                                             .foregroundStyle(TheaterTheme.textPrimary)
                                             .lineLimit(1)
-                                        HStack(spacing: 6) {
-                                            ratioBadge("4:3", active: record.image4x3Filename != nil, color: TheaterTheme.accent)
-                                            ratioBadge("3:4", active: record.image3x4Filename != nil, color: TheaterTheme.secondaryAccent)
+                                        HStack(spacing: 5) {
+                                            ForEach(Array(record.slots.prefix(4).enumerated()), id: \.element.id) { idx, slot in
+                                                ratioBadge(
+                                                    slot.aspectRatio.label,
+                                                    active: slot.hasImage,
+                                                    color: idx == 0 ? TheaterTheme.accent : TheaterTheme.secondaryAccent
+                                                )
+                                            }
+                                            if record.slots.count > 4 {
+                                                Text("+\(record.slots.count - 4)")
+                                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                                    .foregroundStyle(TheaterTheme.textDim)
+                                            }
                                             Spacer()
                                             Text(record.createdAt.formatted(date: .abbreviated, time: .shortened))
                                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -196,12 +210,14 @@ struct HistoryView: View {
                             HStack(spacing: 8) {
                                 Button("载入舞台") {
                                     viewModel.loadRecordIntoStudio(record)
-                                    viewModel.selectedSection = .studio
+                                    withAnimation(TheaterTheme.morphSpring) {
+                                        viewModel.selectedSection = .studio
+                                    }
                                 }
                                 .buttonStyle(TheaterGhostButtonStyle(height: 36))
 
                                 Button("一键导出") {
-                                    viewModel.exportPair(record: record)
+                                    viewModel.exportRecordImages(record: record)
                                 }
                                 .buttonStyle(TheaterPrimaryButtonStyle(height: 36))
 
@@ -232,53 +248,62 @@ struct HistoryView: View {
                             .fixedSize(horizontal: true, vertical: false)
                         }
 
-                        // Dual equal-height posters (512 + 24 + 288 = 824) aligned with prompt cards below
-                        HStack(alignment: .top, spacing: 24) {
-                            historyImageBox(
-                                title: "4:3 横版",
-                                url: StorageService.shared.historyImageURL(recordId: record.id, filename: record.image4x3Filename),
-                                width: 512,
-                                height: 384,
-                                accent: TheaterTheme.accent,
-                                onSave: { viewModel.saveSingleImage(record: record, is3x4: false) }
-                            )
-                            historyImageBox(
-                                title: "3:4 竖版",
-                                url: StorageService.shared.historyImageURL(recordId: record.id, filename: record.image3x4Filename),
-                                width: 288,
-                                height: 384,
-                                accent: TheaterTheme.secondaryAccent,
-                                onSave: { viewModel.saveSingleImage(record: record, is3x4: true) }
-                            )
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 20) {
+                                ForEach(Array(record.slots.enumerated()), id: \.element.id) { idx, slot in
+                                    let boxHeight: CGFloat = 310
+                                    let boxWidth = boxHeight * slot.aspectRatio.numericRatio
+                                    let accent = idx == 0 ? TheaterTheme.accent : TheaterTheme.secondaryAccent
+                                    historyImageBox(
+                                        recordId: record.id,
+                                        slot: slot,
+                                        width: boxWidth,
+                                        height: boxHeight,
+                                        accent: accent,
+                                        onSave: { viewModel.saveSingleSlotImage(record: record, slot: slot) }
+                                    )
+                                }
+                            }
+                            .padding(.vertical, 2)
                         }
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("本次实际使用提示词")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(TheaterTheme.textSecondary)
-
-                            Text(record.usedPrompt4x3)
-                                .font(.system(size: 13, design: .monospaced))
-                                .foregroundStyle(TheaterTheme.textSecondary)
-                                .textSelection(.enabled)
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(TheaterTheme.surface, in: RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
-                                .overlay(RoundedRectangle(cornerRadius: TheaterTheme.pillRadius).stroke(TheaterTheme.borderSubtle, lineWidth: 1))
-
-                            if let p34 = record.usedPrompt3x4 {
-                                Text(p34)
-                                    .font(.system(size: 13, design: .monospaced))
+                        let promptsWithText = record.slots.enumerated().compactMap { idx, slot -> (Int, CanvasSlot, String)? in
+                            guard let p = slot.usedPrompt, !p.isEmpty else { return nil }
+                            return (idx, slot, p)
+                        }
+                        if !promptsWithText.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("本次实际使用提示词")
+                                    .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(TheaterTheme.textSecondary)
-                                    .textSelection(.enabled)
-                                    .padding(12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(TheaterTheme.surface, in: RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
-                                    .overlay(RoundedRectangle(cornerRadius: TheaterTheme.pillRadius).stroke(TheaterTheme.borderSubtle, lineWidth: 1))
+
+                                ForEach(promptsWithText, id: \.1.id) { idx, slot, promptText in
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(spacing: 6) {
+                                            AspectRatioGlyph(
+                                                aspect: slot.aspectRatio,
+                                                maxSide: 12,
+                                                color: idx == 0 ? TheaterTheme.accent : TheaterTheme.secondaryAccent
+                                            )
+                                            Text(slot.aspectRatio.label)
+                                                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                                                .foregroundStyle(idx == 0 ? TheaterTheme.accent : TheaterTheme.secondaryAccent)
+                                        }
+
+                                        Text(promptText)
+                                            .font(.system(size: 13, design: .monospaced))
+                                            .foregroundStyle(TheaterTheme.textSecondary)
+                                            .textSelection(.enabled)
+                                            .padding(12)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(TheaterTheme.surface, in: RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
+                                            .overlay(RoundedRectangle(cornerRadius: TheaterTheme.pillRadius).stroke(TheaterTheme.borderSubtle, lineWidth: 1))
+                                    }
+                                }
                             }
                         }
                     }
-                    .frame(maxWidth: 824, alignment: .leading)
+                    .frame(maxWidth: 960, alignment: .leading)
                     .padding(24)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -319,7 +344,7 @@ struct HistoryView: View {
                 deletingRecord = nil
             }
         } message: {
-            Text("将永久删除记录「\(deletingRecord?.topic ?? "")」及其本地 4:3 / 3:4 封面图片文件，此操作不可恢复。")
+            Text("将永久删除记录「\(deletingRecord?.topic ?? "")」及其本地封面图片文件，此操作不可恢复。")
         }
     }
 
@@ -341,17 +366,21 @@ struct HistoryView: View {
     }
 
     private func historyImageBox(
-        title: String,
-        url: URL?,
+        recordId: UUID,
+        slot: CanvasSlot,
         width: CGFloat,
         height: CGFloat,
         accent: Color,
         onSave: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+        let url = StorageService.shared.historyImageURL(recordId: recordId, filename: slot.imageFilename)
+        let heroId = "history-\(recordId.uuidString)-\(slot.id.uuidString)"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                AspectRatioGlyph(aspect: slot.aspectRatio, maxSide: 12, color: accent)
+                Text(slot.aspectRatio.label)
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 Spacer()
                 if url != nil {
                     Button("另存为", action: onSave)
@@ -369,10 +398,24 @@ struct HistoryView: View {
                         .scaledToFill()
                         .frame(width: width, height: height)
                         .clipShape(RoundedRectangle(cornerRadius: TheaterTheme.controlRadius))
+                        .matchedGeometryEffect(
+                            id: heroId,
+                            in: heroNamespace,
+                            isSource: viewModel.lightboxPayload?.id != heroId
+                        )
+                        .opacity(viewModel.lightboxPayload?.id == heroId ? 0 : 1)
+                        .onTapGesture {
+                            withAnimation(TheaterTheme.heroSpring) {
+                                viewModel.lightboxPayload = HeroLightboxPayload(
+                                    id: heroId,
+                                    title: slot.aspectRatio.label,
+                                    subtitle: ImageResolutionCatalog.formattedDimension(slot.pixelSize ?? ""),
+                                    image: img
+                                )
+                            }
+                        }
                 } else {
-                    Text("未生成")
-                        .font(.system(size: 13))
-                        .foregroundStyle(TheaterTheme.textDim)
+                    AspectRatioGlyph(aspect: slot.aspectRatio, maxSide: 28, color: TheaterTheme.textDim)
                 }
             }
             .frame(width: width, height: height)

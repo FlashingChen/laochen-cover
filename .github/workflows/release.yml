@@ -1,0 +1,80 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Universal macOS App
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version metadata
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Show Swift & Xcode version
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Build Universal .app bundle
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          UNIVERSAL: "1"
+        run: |
+          chmod +x ./build_app.sh
+          ./build_app.sh
+          file dist/laochen-cover.app/Contents/MacOS/laochen-cover
+
+      - name: Package .zip archive & SHA256 checksum
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          ZIP_NAME="laochen-cover-${TAG}-macos-universal.zip"
+          ditto -c -k --sequesterRsrc --keepParent dist/laochen-cover.app "dist/${ZIP_NAME}"
+          (cd dist && shasum -a 256 "${ZIP_NAME}" > "${ZIP_NAME}.sha256")
+          ls -lh dist/
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "老陈封面 ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          files: |
+            dist/${{ env.zip_name }}
+            dist/${{ env.zip_name }}.sha256
+          body: |
+            ## 老陈封面（laochen-cover）${{ steps.meta.outputs.tag }}
+
+            - **平台支持**：macOS 14.0+（Universal：Apple Silicon + Intel）
+            - **安装方式**：下载下方 `${{ env.zip_name }}`，解压后将 `老陈封面.app`（`laochen-cover.app`）拖入「应用程序」文件夹。
+            - **首次打开提示**：由于未做 Apple 公证，首次打开如遇 Gatekeeper 拦截，可右键点击应用 →「打开」，或在终端执行：
+              ```bash
+              xattr -dr com.apple.quarantine /Applications/laochen-cover.app
+              ```

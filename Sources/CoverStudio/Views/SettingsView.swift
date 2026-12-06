@@ -14,16 +14,7 @@ struct SettingsView: View {
     @FocusState private var focusedField: FocusField?
     @State private var showTextKey = false
     @State private var showImageKey = false
-    @State private var showSize4x3Popover = false
-    @State private var showSize3x4Popover = false
-
-    private var options4x3: [ResolutionOption] {
-        ImageResolutionCatalog.options4x3(including: viewModel.settings.imageGen.size4x3)
-    }
-
-    private var options3x4: [ResolutionOption] {
-        ImageResolutionCatalog.options3x4(including: viewModel.settings.imageGen.size3x4)
-    }
+    @State private var showTierPopover = false
 
     var body: some View {
         ScrollView {
@@ -227,24 +218,8 @@ struct SettingsView: View {
                     .focused($focusedField, equals: .imageModel)
             }
 
-            HStack(spacing: 12) {
-                fieldRow("4:3 分辨率") {
-                    resolutionDropdown(
-                        selection: $viewModel.settings.imageGen.size4x3,
-                        options: options4x3,
-                        is3x4: false,
-                        isPresented: $showSize4x3Popover
-                    )
-                }
-
-                fieldRow("3:4 分辨率") {
-                    resolutionDropdown(
-                        selection: $viewModel.settings.imageGen.size3x4,
-                        options: options3x4,
-                        is3x4: true,
-                        isPresented: $showSize3x4Popover
-                    )
-                }
+            fieldRow("输出清晰度档位（自动换算各比例像素）") {
+                tierDropdown
             }
 
             Toggle("关闭 AI 水印（watermark = false）", isOn: $viewModel.settings.imageGen.disableWatermark)
@@ -280,10 +255,6 @@ struct SettingsView: View {
 
     private var workflowSection: some View {
         settingsCard(title: "工作流与本地导出", subtitle: "本地数据与批量导出偏好") {
-            Toggle("启动时默认开启「4:3 完成后自动连跑 3:4」", isOn: $viewModel.settings.autoChain3x4Default)
-                .toggleStyle(TheaterSwitchToggleStyle())
-                .font(.system(size: 13))
-
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("默认导出目录")
@@ -330,24 +301,20 @@ struct SettingsView: View {
         }
     }
 
-    private func resolutionDropdown(
-        selection: Binding<String>,
-        options: [ResolutionOption],
-        is3x4: Bool,
-        isPresented: Binding<Bool>
-    ) -> some View {
-        Button {
-            isPresented.wrappedValue.toggle()
+    private var tierDropdown: some View {
+        let currentTier = viewModel.settings.imageGen.resolutionTier
+        return Button {
+            showTierPopover.toggle()
         } label: {
-            HStack(spacing: 6) {
-                Text(ImageResolutionCatalog.compactLabel(for: selection.wrappedValue, is3x4: is3x4))
+            HStack(spacing: 8) {
+                Text(currentTier.menuDescription)
                     .font(.system(size: 13).monospacedDigit())
                     .foregroundStyle(TheaterTheme.textPrimary)
                     .lineLimit(1)
                 Spacer()
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(isPresented.wrappedValue ? TheaterTheme.accent : TheaterTheme.textDim)
+                    .foregroundStyle(showTierPopover ? TheaterTheme.accent : TheaterTheme.textDim)
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
@@ -355,22 +322,22 @@ struct SettingsView: View {
             .background(TheaterTheme.bg, in: RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: TheaterTheme.pillRadius)
-                    .stroke(isPresented.wrappedValue ? TheaterTheme.accent : TheaterTheme.border, lineWidth: isPresented.wrappedValue ? 1.25 : 1)
+                    .stroke(showTierPopover ? TheaterTheme.accent : TheaterTheme.border, lineWidth: showTierPopover ? 1.25 : 1)
             )
             .contentShape(RoundedRectangle(cornerRadius: TheaterTheme.pillRadius))
         }
         .buttonStyle(.plain)
-        .help(is3x4 ? "选择 3:4 竖版输出分辨率" : "选择 4:3 横版输出分辨率")
-        .popover(isPresented: isPresented, arrowEdge: .bottom) {
+        .help("选择全局输出清晰度档位")
+        .popover(isPresented: $showTierPopover, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(options) { option in
-                    let isSelected = selection.wrappedValue == option.value
+                ForEach(ResolutionTier.allCases) { tier in
+                    let isSelected = currentTier == tier
                     PopoverRowButton(isSelected: isSelected) {
-                        selection.wrappedValue = option.value
-                        isPresented.wrappedValue = false
+                        viewModel.settings.imageGen.resolutionTier = tier
+                        showTierPopover = false
                     } label: {
                         HStack(spacing: 10) {
-                            Text(option.menuLabel)
+                            Text(tier.menuDescription)
                                 .font(.system(size: 13).monospacedDigit())
                                 .foregroundStyle(TheaterTheme.textPrimary)
                             Spacer()
